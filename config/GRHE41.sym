@@ -1,0 +1,453 @@
+# Function names in GRHE41 v1.00 main.dol (hashes in docs/BINARY.md).
+# Format: ADDRESS name   # LIBRARY; how it was identified
+#
+# How names were found:
+#   version string  - the function passes its library's "<< Dolphin SDK - XX release build >>"
+#                     string to OSRegisterVersion; every SDK library does this once, in its
+#                     Init function (tools/find_sdk_inits.py).
+#   Dolphin signature - opcode checksum and size match an entry in Dolphin's totaldb.dsy
+#                     (tools/name_sdk_functions.py; database read from the local Dolphin).
+#   traced          - identified from its behaviour in a traced run (src/sdk/sdk.c notes).
+#   code            - identified by reading its code (tools/disasm.py).
+# Library "game" marks the game's own functions; the names are ours.
+
+8000326C TRK_memcpy                 # TRK; Dolphin signature, 36 bytes
+800052C8 __check_pad3               # C runtime; Dolphin signature, 64 bytes
+80005308 __start                    # C runtime; DOL entry point
+8000545C __init_data                # C runtime; Dolphin signature, 192 bytes
+8000553C __flush_cache              # C runtime; Dolphin signature, 52 bytes
+80010258 fn_vCallVidDll             # game; string: named in its own error messages ("Error in fn_vCallVidDll"); loads vid_dll.rel and calls it with a command 0-7
+8001208C __flush_all                # C runtime; Dolphin signature, 112 bytes
+80012AE8 __num2dec                  # C runtime; Dolphin signature, 420 bytes
+80013EEC __flush_buffer             # C runtime; Dolphin signature, 196 bytes
+80013FB0 __prep_buffer              # C runtime; Dolphin signature, 52 bytes
+8001402C __fwrite                   # C runtime; Dolphin signature, 780 bytes
+80014358 fflush                     # C runtime; Dolphin signature, 312 bytes
+80014BD8 __memrchr                  # C runtime; Dolphin signature, 44 bytes
+80014C04 memchr                     # C runtime; Dolphin signature, 44 bytes
+80014C30 memmove                    # C runtime; Dolphin signature, 204 bytes
+80014FEC sprintf                    # C runtime; Dolphin signature, 224 bytes
+800152D8 __StringWrite              # C runtime; Dolphin signature, 108 bytes
+80015344 __FileWrite                # C runtime; Dolphin signature, 88 bytes
+8001539C __pformatter               # C runtime; Dolphin signature, 1908 bytes
+800171F8 sscanf                     # C runtime; Dolphin signature, 196 bytes
+8001734C __sformatter               # C runtime; Dolphin signature, 2476 bytes
+80018494 strchr                     # C runtime; Dolphin signature, 48 bytes
+800186E8 strcpy                     # C runtime; Dolphin signature, 184 bytes
+800187A0 strlen                     # C runtime; Dolphin signature, 28 bytes
+800187BC atof                       # C runtime; Dolphin signature, 140 bytes
+8001AAE0 __ieee754_fmod             # C runtime; Dolphin signature, 828 bytes
+8001BA34 __ieee754_rem_pio2         # C runtime; Dolphin signature, 928 bytes
+8001BDD4 __kernel_cos               # C runtime; Dolphin signature, 244 bytes
+8001BEC8 __kernel_rem_pio2          # C runtime; Dolphin signature, 3668 bytes
+8001CD1C __kernel_sin               # C runtime; Dolphin signature, 160 bytes
+8001CDBC __kernel_tan               # C runtime; Dolphin signature, 532 bytes
+8001D1D0 ceil                       # C runtime; Dolphin signature, 324 bytes
+8001D314 copysign                   # C runtime; Dolphin signature, 40 bytes
+8001D410 floor                      # C runtime; Dolphin signature, 328 bytes
+8001D558 frexp                      # C runtime; Dolphin signature, 140 bytes
+8001D5E4 ldexp                      # C runtime; Dolphin signature, 452 bytes
+8001D7A8 modf                       # C runtime; Dolphin signature, 252 bytes
+8001DA28 sin                        # C runtime; Dolphin signature, 216 bytes
+8001DB00 tan                        # C runtime; Dolphin signature, 120 bytes
+8001DE08 __va_arg                   # C runtime; Dolphin signature, 200 bytes
+8001DED0 __destroy_global_chain     # C runtime; Dolphin signature, 72 bytes
+8001DF18 __register_global_object   # C runtime; Dolphin signature, 24 bytes
+8001DF60 __destroy_arr              # C runtime; Dolphin signature, 120 bytes
+8001E44C __cvt_fp2unsigned          # C runtime; Dolphin signature, 92 bytes
+8001E62C __div2i                    # C runtime; Dolphin signature, 312 bytes
+8001E848 __shl2i                    # C runtime; Dolphin signature, 36 bytes
+8001E86C __shr2u                    # C runtime; Dolphin signature, 36 bytes
+8001E890 __shr2i                    # C runtime; Dolphin signature, 40 bytes
+8001E8B8 __cvt_dbl_usll             # C runtime; Dolphin signature, 204 bytes
+8001E98C __fini_cpp_exceptions      # C runtime; Dolphin signature, 52 bytes
+8001E9C0 __init_cpp_exceptions      # C runtime; Dolphin signature, 64 bytes
+8001FDFC __unregister_fragment      # C runtime; Dolphin signature, 52 bytes
+800200E4 TRKPostEvent               # TRK; Dolphin signature, 224 bytes
+800201C4 TRKGetNextEvent            # TRK; Dolphin signature, 180 bytes
+80020278 TRKInitializeEventQueue    # TRK; Dolphin signature, 88 bytes
+8002062C TRKReadBuffer_ui32         # TRK; Dolphin signature, 240 bytes
+8002071C TRKReadBuffer_ui8          # TRK; Dolphin signature, 152 bytes
+800207B4 TRKReadBuffer1_ui64        # TRK; Dolphin signature, 232 bytes
+80020B44 TRKAppendBuffer_ui8        # TRK; Dolphin signature, 104 bytes
+80020CEC TRKReadBuffer              # TRK; Dolphin signature, 140 bytes
+80020D78 TRKAppendBuffer            # TRK; Dolphin signature, 164 bytes
+80020E1C TRKSetBufferPosition       # TRK; Dolphin signature, 48 bytes
+80020E8C TRKReleaseBuffer           # TRK; Dolphin signature, 100 bytes
+80020EF0 TRKGetBuffer               # TRK; Dolphin signature, 44 bytes
+80020F1C TRKGetFreeBuffer           # TRK; Dolphin signature, 200 bytes
+80020FE4 TRKInitializeMessageBuffers# TRK; Dolphin signature, 116 bytes
+80021084 TRKProcessInput            # TRK; Dolphin signature, 80 bytes
+80024738 TRK_flush_cache            # TRK; Dolphin signature, 56 bytes
+8002483C TRK_ppc_memcpy             # TRK; Dolphin signature, 60 bytes
+80025670 TRKTargetAccessExtended2   # TRK; Dolphin signature, 1080 bytes
+80025AA8 TRKTargetAccessExtended1   # TRK; Dolphin signature, 368 bytes
+80025D54 TRKTargetAccessDefault     # TRK; Dolphin signature, 244 bytes
+80025E48 TRKTargetAccessMemory      # TRK; Dolphin signature, 332 bytes
+80026174 TRKInitializeTarget        # TRK; Dolphin signature, 76 bytes
+800263D8 TRKRestoreExtended1Block   # TRK; Dolphin signature, 440 bytes
+80026598 TRK_main                   # TRK; Dolphin signature, 68 bytes
+80026A68 TRKTargetContinue          # TRK; Dolphin signature, 52 bytes
+80035BD4 GAM_Frame                  # game; traced: called once per frame from the main loop (8000FA44); runs logic, display and the wait for the retrace
+80036174 GAM_DrawFrame              # game; code: calls GAM_FrameDisplay (the 3D scene) and then 80036354 (the 2D layer)
+80036574 GAM_FrameDisplay           # game; traced: one frame of drawing, about 68,000 calls ending in GX commands; from GAM_Frame
+80036F44 GAM_UpdateObjectTree       # game; code: recursive (calls itself at 80037048); updates one object of the scene tree and its children
+80037078 GAM_FrameLogic             # game; traced: one frame of game logic, about 18,000 calls (actors, AI, dynamics); called by GAM_Frame through the pointer at r13-0x7F44
+8003CB48 IPT_ReadControllers        # game; code: calls the PADRead wrapper (80053A84), then the input-action update
+8006F2A4 IPT_SamplingCallback       # game; code: registered with PADSetSamplingCallback; calls PADRead and copies the result to 8042F5C8
+8009F268 PlayVideo                  # game; code: builds "%s\Videos\%s", loads and links vid_dll.rel, calls its entry, unlinks it
+800A2650 __VIRetraceHandler         # VI; traced: registered for interrupt 24 (video)
+800A2964 __VIInit                   # VI; Dolphin signature, 512 bytes
+800A2B64 VIInit                     # VI; version string, Dolphin signature
+800A3014 VIWaitForRetrace           # VI; traced: disables interrupts, then OSSleepThread on a VI queue in a loop, Dolphin signature
+800A3068 setFbbRegs                 # VI; Dolphin signature, 724 bytes
+800A333C setVerticalRegs            # VI; Dolphin signature, 416 bytes
+800A34DC VIConfigure                # VI; Dolphin signature, 2088 bytes
+800A3D04 VIFlush                    # VI; Dolphin signature, 304 bytes
+800A3E34 VISetNextFrameBuffer       # VI; Dolphin signature, 108 bytes
+800A3EA0 VISetBlack                 # VI; Dolphin signature, 124 bytes
+800A402C VIGetCurrentLine           # VI; Dolphin signature, 152 bytes
+800A41A0 ARStartDMA                 # AR; Dolphin signature, 240 bytes
+800A4290 ARInit                     # AR; version string, Dolphin signature
+800A4354 __ARHandler                # AR; Dolphin signature, 120 bytes
+800A43CC __ARChecksize              # AR; Dolphin signature, 6132 bytes
+800A5BC0 __ARQServiceQueueLo        # ARQ; Dolphin signature, 256 bytes
+800A5CC4 __ARQInterruptServiceRoutine# ARQ; Dolphin signature, 204 bytes
+800A5D90 ARQInit                    # ARQ; version string, Dolphin signature
+800A5E00 ARQPostRequest             # ARQ; Dolphin signature, 348 bytes
+800A5F5C AXInit                     # AX; version string
+800A8DE0 __CARDExtHandler           # CARD; Dolphin signature, 216 bytes
+800A8EB8 __CARDExiHandler           # CARD; Dolphin signature, 280 bytes
+800A8FD0 __CARDTxHandler            # CARD; Dolphin signature, 168 bytes
+800A9078 __CARDUnlockedHandler      # CARD; Dolphin signature, 132 bytes
+800A90FC __CARDEnableInterrupt      # CARD; Dolphin signature, 192 bytes
+800A91BC __CARDReadStatus           # CARD; Dolphin signature, 240 bytes
+800A92AC __CARDClearStatus          # CARD; Dolphin signature, 172 bytes
+800A9358 TimeoutHandler             # CARD; Dolphin signature, 164 bytes
+800A93FC Retry                      # CARD; Dolphin signature, 556 bytes
+800A9628 UnlockedCallback           # CARD; Dolphin signature, 272 bytes
+800A9738 __CARDStart                # CARD; Dolphin signature, 436 bytes
+800A98EC __CARDReadSegment          # CARD; Dolphin signature, 308 bytes
+800A9A20 __CARDWritePage            # CARD; Dolphin signature, 284 bytes
+800A9B3C __CARDEraseSector          # CARD; Dolphin signature, 224 bytes
+800A9C1C CARDInit                   # CARD; version string, Dolphin signature
+800A9CD0 __CARDSetDiskID            # CARD; Dolphin signature, 56 bytes
+800A9D08 __CARDGetControlBlock      # CARD; Dolphin signature, 184 bytes
+800A9DC0 __CARDPutControlBlock      # CARD; Dolphin signature, 100 bytes
+800A9E54 CARDFreeBlocks             # CARD; Dolphin signature, 336 bytes
+800AA110 bitrev                     # CARD; Dolphin signature, 364 bytes
+800AA27C ReadArrayUnlock            # CARD; Dolphin signature, 324 bytes
+800AA3C0 DummyLen                   # CARD; Dolphin signature, 196 bytes
+800AA484 __CARDUnlock               # CARD; Dolphin signature, 2904 bytes
+800AAFDC InitCallback               # CARD; Dolphin signature, 112 bytes
+800AB04C DoneCallback               # CARD; Dolphin signature, 804 bytes
+800AB794 __CARDAllocBlock           # CARD; Dolphin signature, 280 bytes
+800AB8AC __CARDFreeBlock            # CARD; Dolphin signature, 156 bytes
+800AB948 __CARDUpdateFatBlock       # CARD; Dolphin signature, 172 bytes
+800ABB94 __CARDUpdateDir            # CARD; Dolphin signature, 196 bytes
+800ABC58 __CARDCheckSum             # CARD; Dolphin signature, 432 bytes
+800ABE08 VerifyID                   # CARD; Dolphin signature, 644 bytes
+800AC08C VerifyDir                  # CARD; Dolphin signature, 576 bytes
+800AC2CC VerifyFAT                  # CARD; Dolphin signature, 644 bytes
+800AC550 __CARDVerify               # CARD; Dolphin signature, 140 bytes
+800AC5DC CARDCheckExAsync           # CARD; Dolphin signature, 1424 bytes
+800ACB6C CARDCheckAsync             # CARD; Dolphin signature, 40 bytes
+800ACCB4 CARDProbeEx                # CARD; Dolphin signature, 380 bytes
+800ACE30 DoMount                    # CARD; Dolphin signature, 1040 bytes
+800AD240 __CARDMountCallback        # CARD; Dolphin signature, 312 bytes
+800AD378 CARDMountAsync             # CARD; Dolphin signature, 416 bytes
+800AD560 DoUnmount                  # CARD; Dolphin signature, 156 bytes
+800AD5FC CARDUnmount                # CARD; Dolphin signature, 172 bytes
+800AD6A8 FormatCallback             # CARD; Dolphin signature, 324 bytes
+800AD7EC __CARDFormatRegionAsync    # CARD; Dolphin signature, 1624 bytes
+800ADE44 CARDFormatAsync            # CARD; Dolphin signature, 72 bytes
+800AE2D8 CARDClose                  # CARD; Dolphin signature, 84 bytes
+800AE334 CreateCallbackFat          # CARD; Dolphin signature, 304 bytes
+800AE464 CARDCreateAsync            # CARD; Dolphin signature, 544 bytes
+800AE6CC __CARDSeek                 # CARD; Dolphin signature, 440 bytes
+800AE884 ReadCallback               # CARD; Dolphin signature, 304 bytes
+800AED1C CARDWriteAsync             # CARD; Dolphin signature, 276 bytes
+800AEE30 DeleteCallback             # CARD; Dolphin signature, 164 bytes
+800AEED4 CARDDeleteAsync            # CARD; Dolphin signature, 272 bytes
+800AF02C UpdateIconOffsets          # CARD; Dolphin signature, 504 bytes
+800AF350 CARDSetStatusAsync         # CARD; Dolphin signature, 372 bytes
+800AF750 DBInit                     # DB; Dolphin signature, 40 bytes
+800AF778 __DBExceptionDestinationAux# DB; Dolphin signature, 72 bytes
+800AF7D0 __DBIsExceptionMarked      # DB; Dolphin signature, 28 bytes
+800AF85C DSPReadMailFromDSP         # DSP; Dolphin signature, 24 bytes
+800AF874 DSPSendMailToDSP           # DSP; Dolphin signature, 20 bytes
+800AF888 DSPInit                    # DSP; version string, Dolphin signature
+800AF9EC DSPAddTask                 # DSP; Dolphin signature, 112 bytes
+800AFB74 __DSPHandler               # DSP; Dolphin signature, 1060 bytes
+800AFF98 __DSP_exec_task            # DSP; Dolphin signature, 416 bytes
+800B0138 __DSP_boot_task            # DSP; Dolphin signature, 396 bytes
+800B03F8 __DVDInitWA                # DVD; Dolphin signature, 64 bytes
+800B0438 __DVDInterruptHandler      # DVD; Dolphin signature, 736 bytes
+800B079C AlarmHandlerForTimeout     # DVD; Dolphin signature, 112 bytes
+800B080C Read                       # DVD; Dolphin signature, 272 bytes
+800B091C SeekTwiceBeforeRead        # DVD; Dolphin signature, 128 bytes
+800B099C DVDLowRead                 # DVD; Dolphin signature, 664 bytes
+800B0C34 DVDLowSeek                 # DVD; Dolphin signature, 148 bytes
+800B0CC8 DVDLowWaitCoverClose       # DVD; Dolphin signature, 44 bytes
+800B0CF4 DVDLowReadDiskID           # DVD; Dolphin signature, 164 bytes
+800B0EB0 DVDLowInquiry              # DVD; Dolphin signature, 156 bytes
+800B0F4C DVDLowAudioStream          # DVD; Dolphin signature, 152 bytes
+800B0FE4 DVDLowRequestAudioStatus   # DVD; Dolphin signature, 140 bytes
+800B1070 DVDLowAudioBufferConfig    # DVD; Dolphin signature, 156 bytes
+800B110C DVDLowReset                # DVD; Dolphin signature, 188 bytes
+800B11C8 DVDLowBreak                # DVD; Dolphin signature, 20 bytes
+800B11F4 __DVDLowSetWAType          # DVD; Dolphin signature, 68 bytes
+800B1238 __DVDFSInit                # DVD; Dolphin signature, 56 bytes
+800B1270 DVDConvertPathToEntrynum   # DVD; Dolphin signature, 756 bytes
+800B16A0 DVDClose                   # DVD; Dolphin signature, 36 bytes
+800B18E8 DVDReadAsyncPrio           # DVD; Dolphin signature, 192 bytes
+800B19A8 cbForReadAsync             # DVD; Dolphin signature, 48 bytes
+800B1B18 DVDInit                    # DVD; version string, Dolphin signature
+800B1BE4 stateReadingFST            # DVD; Dolphin signature, 148 bytes
+800B1C78 cbForStateReadingFST       # DVD; Dolphin signature, 140 bytes
+800B1D04 cbForStateError            # DVD; Dolphin signature, 172 bytes
+800B1DB0 stateTimeout               # DVD; Dolphin signature, 52 bytes
+800B1EC0 cbForStateGettingError     # DVD; Dolphin signature, 660 bytes
+800B2154 cbForUnrecoveredError      # DVD; Dolphin signature, 104 bytes
+800B21BC cbForUnrecoveredErrorRetry # DVD; Dolphin signature, 152 bytes
+800B227C cbForStateGoToRetry        # DVD; Dolphin signature, 344 bytes
+800B23D4 stateCheckID               # DVD; Dolphin signature, 224 bytes
+800B251C cbForStateCheckID2a        # DVD; Dolphin signature, 116 bytes
+800B2590 stateCheckID2              # DVD; Dolphin signature, 56 bytes
+800B25C8 cbForStateCheckID1         # DVD; Dolphin signature, 276 bytes
+800B26DC cbForStateCheckID2         # DVD; Dolphin signature, 228 bytes
+800B27C0 cbForStateCheckID3         # DVD; Dolphin signature, 252 bytes
+800B2900 stateCoverClosed           # DVD; Dolphin signature, 204 bytes
+800B29CC stateCoverClosed_CMD       # DVD; Dolphin signature, 48 bytes
+800B29FC cbForStateCoverClosed      # DVD; Dolphin signature, 112 bytes
+800B2A94 cbForStateMotorStopped     # DVD; Dolphin signature, 228 bytes
+800B3174 cbForStateBusy             # DVD; Dolphin signature, 1592 bytes
+800B37AC DVDReadAbsAsyncPrio        # DVD; Dolphin signature, 220 bytes
+800B3888 DVDReadAbsAsyncForBS       # DVD; Dolphin signature, 208 bytes
+800B3958 DVDReadDiskID              # DVD; Dolphin signature, 212 bytes
+800B3A2C DVDInquiryAsync            # DVD; Dolphin signature, 208 bytes
+800B3AFC DVDReset                   # DVD; Dolphin signature, 68 bytes
+800B3B40 DVDGetCommandBlockStatus   # DVD; Dolphin signature, 76 bytes
+800B3B8C DVDGetDriveStatus          # DVD; Dolphin signature, 172 bytes
+800B3EB8 DVDCancel                  # DVD; Dolphin signature, 172 bytes
+800B4074 __DVDPrepareResetAsync     # DVD; Dolphin signature, 284 bytes
+800B4190 __DVDClearWaitingQueue     # DVD; Dolphin signature, 56 bytes
+800B41C8 __DVDPushWaitingQueue      # DVD; Dolphin signature, 104 bytes
+800B4230 __DVDPopWaitingQueue       # DVD; Dolphin signature, 160 bytes
+800B42D0 __DVDCheckWaitingQueue     # DVD; Dolphin signature, 88 bytes
+800B4328 __DVDDequeueWaitingQueue   # DVD; Dolphin signature, 96 bytes
+800B44A4 __DVDStoreErrorCode        # DVD; Dolphin signature, 124 bytes
+800B4520 DVDCompareDiskID           # DVD; Dolphin signature, 248 bytes
+800B4618 __DVDPrintFatalMessage     # DVD; Dolphin signature, 48 bytes
+800B4648 cb                         # C runtime; Dolphin signature, 216 bytes
+800B4720 __fstLoad                  # C runtime; Dolphin signature, 360 bytes
+800B4904 __GXDefaultTlutRegionCallback# GX; Dolphin signature, 36 bytes
+800B4928 GXInit                     # GX; version string
+800B5B8C GXInitFifoBase             # GX; Dolphin signature, 108 bytes
+800B5BF8 GXInitFifoPtrs             # GX; Dolphin signature, 112 bytes
+800B5D84 GXSetGPFifo                # GX; Dolphin signature, 376 bytes
+800B6000 __GXFifoInit               # GX; Dolphin signature, 76 bytes
+800B6AC4 __GXCalculateVLim          # GX; Dolphin signature, 292 bytes
+800B7538 __GXSetVAT                 # GX; Dolphin signature, 156 bytes
+800B75D4 GXSetArray                 # GX; Dolphin signature, 140 bytes
+800B7660 GXInvalidateVtxCache       # GX; Dolphin signature, 16 bytes
+800B79EC GXFlush                    # GX; Dolphin signature, 92 bytes
+800B7AFC GXSetDrawSync              # GX; code: writes BP registers 0x48 and 0x47 with the token (tools/disasm.py)
+800B7BB4 GXReadDrawSync             # GX; code: returns the pixel engine's token register
+800B7BC0 GXDrawDone                 # GX; Dolphin signature, 128 bytes
+800B7DC8 GXTokenInterruptHandler    # GX; traced: registered for interrupt 18 (pixel engine token)
+800B7E50 GXSetDrawSyncCallback      # GX; code: swaps the callback GXTokenInterruptHandler calls
+800B7E94 GXFinishInterruptHandler   # GX; traced: registered for interrupt 19 (pixel engine finish)
+800B8128 __GXSendFlushPrim          # GX; Dolphin signature, 136 bytes
+800B87A8 GXGetYScaleFactor          # GX; Dolphin signature, 568 bytes
+800B902C GXClearBoundingBox         # GX; Dolphin signature, 56 bytes
+800B9064 GXInitLightAttn            # GX; Dolphin signature, 28 bytes
+800B9220 GXInitLightDistAttn        # GX; Dolphin signature, 208 bytes
+800B9300 GXInitLightDir             # GX; Dolphin signature, 28 bytes
+800B9328 GXLoadLightObjImm          # GX; Dolphin signature, 124 bytes
+800B9E70 GXLoadTexObj               # GX; Dolphin signature, 84 bytes
+800BA02C GXInvalidateTexAll         # GX; Dolphin signature, 72 bytes
+800BA154 __GXSetSUTexRegs           # GX; Dolphin signature, 380 bytes
+800BA9C4 GXSetTevDirect             # GX; Dolphin signature, 72 bytes
+800BAA0C GXSetTevIndWarp            # GX; Dolphin signature, 100 bytes
+800BAB60 GXSetTevOp                 # GX; Dolphin signature, 140 bytes
+800BB580 GXSetBlendMode             # GX; Dolphin signature, 84 bytes
+800BB62C GXSetZMode                 # GX; Dolphin signature, 52 bytes
+800BB7B4 GXSetDstAlpha              # GX; Dolphin signature, 60 bytes
+800BB8A8 GXBeginDisplayList         # GX; code: called with a buffer and its size before vertices are recorded (801722F8); redirects the write-gather pipe
+800BB970 GXEndDisplayList           # GX; code: follows GXBeginDisplayList; returns the number of bytes recorded
+800BBA44 GXCallDisplayList          # GX; Dolphin signature, 112 bytes
+800BBC28 GXLoadPosMtxImm            # GX; Dolphin signature, 80 bytes
+800BBC78 GXLoadNrmMtxImm            # GX; Dolphin signature, 80 bytes
+800BBFAC GXSetClipMode              # GX; Dolphin signature, 40 bytes
+800BBFD4 __GXSetMatrixIndex         # GX; Dolphin signature, 132 bytes
+800BC8A0 GXClearGPMetric            # GX; Dolphin signature, 16 bytes
+800BEABC PSMTXIdentity              # MTX; Dolphin signature, 44 bytes
+800BEAE8 PSMTXCopy                  # MTX; Dolphin signature, 52 bytes
+800BEB1C PSMTXConcat                # MTX; Dolphin signature, 204 bytes
+800BEE50 PSMTXTrans                 # MTX; Dolphin signature, 52 bytes
+800BEE84 PSMTXScale                 # MTX; Dolphin signature, 40 bytes
+800BEEAC PSMTXMultVec               # MTX; Dolphin signature, 84 bytes
+800BEF00 PSMTXMultVecSR             # MTX; Dolphin signature, 84 bytes
+800BEF54 C_MTXOrtho                 # MTX; Dolphin signature, 152 bytes
+800BEFF4 OSGetConsoleType           # OS; Dolphin signature, 40 bytes
+800BF01C ClearArena                 # OS; Dolphin signature, 296 bytes
+800BF144 InquiryCallback            # OS; Dolphin signature, 60 bytes
+800BF180 OSInit                     # OS; version string
+800BF4F8 OSExceptionInit            # OS; Dolphin signature, 640 bytes
+800BF778 __OSDBIntegrator           # OS; Dolphin signature, 36 bytes
+800BF7A0 __OSSetExceptionHandler    # OS; Dolphin signature, 28 bytes
+800BF7BC __OSGetExceptionHandler    # OS; Dolphin signature, 20 bytes
+800BF8FC __OSGetDIConfig            # OS; Dolphin signature, 20 bytes
+800BF910 OSRegisterVersion          # OS; the callee every Init passes its version string to, Dolphin signature
+800BF998 InsertAlarm                # OS; Dolphin signature, 592 bytes
+800BFBE8 OSSetAlarm                 # OS; Dolphin signature, 104 bytes
+800BFC50 OSCancelAlarm              # OS; Dolphin signature, 284 bytes
+800BFD6C DecrementerExceptionCallback# OS; Dolphin signature, 560 bytes
+800BFF9C DecrementerExceptionHandler # OS; traced: registered for exception 8
+800C000C __OSInitAudioSystem        # OS; traced: called from OSInit; writes DSP/ARAM DMA registers then polls the DSP, Dolphin signature
+800C01C8 __OSStopAudioSystem        # OS; Dolphin signature, 216 bytes
+800C02A0 DCEnable                   # OS; Dolphin signature, 20 bytes
+800C02B4 DCInvalidateRange          # OS; Dolphin signature, 44 bytes
+800C02E0 DCFlushRange               # OS; Dolphin signature, 48 bytes
+800C0310 DCStoreRange               # OS; Dolphin signature, 48 bytes
+800C0340 DCFlushRangeNoSync         # OS; Dolphin signature, 44 bytes
+800C036C ICInvalidateRange          # OS; Dolphin signature, 52 bytes
+800C03A0 ICFlashInvalidate          # OS; Dolphin signature, 16 bytes
+800C03B0 ICEnable                   # OS; Dolphin signature, 20 bytes
+800C03C4 LCDisable                  # OS; Dolphin signature, 40 bytes
+800C03EC L2GlobalInvalidate         # OS; Dolphin signature, 152 bytes
+800C0484 DMAErrorHandler            # OS; Dolphin signature, 352 bytes
+800C05E4 __OSCacheInit              # OS; Dolphin signature, 244 bytes
+800C06D8 __OSLoadFPUContext         # OS; Dolphin signature, 292 bytes
+800C07FC __OSSaveFPUContext         # OS; Dolphin signature, 296 bytes
+800C0994 OSSaveContext              # OS; Dolphin signature, 128 bytes
+800C0AF4 OSClearContext             # OS; Dolphin signature, 36 bytes
+800C0BD4 OSDumpContext              # OS; Dolphin signature, 680 bytes
+800C0E7C OSSwitchFPUContext         # OS; traced: registered for exception 7 (FP unavailable)
+800C0F00 __OSContextInit            # OS; Dolphin signature, 72 bytes
+800C0F48 OSReport                   # OS; Dolphin signature, 128 bytes
+800C0FC8 OSPanic                    # OS; Dolphin signature, 300 bytes
+800C10F4 OSSetErrorHandler          # OS; Dolphin signature, 536 bytes
+800C15F4 OSGetFontEncode            # OS; Dolphin signature, 88 bytes
+800C164C OSDisableInterrupts        # OS; traced: mfmsr / clear EE / mtmsr; returns the old EE bit, Dolphin signature
+800C1660 OSEnableInterrupts         # OS; traced: sets EE; follows OSDisableInterrupts, Dolphin signature
+800C1674 OSRestoreInterrupts        # OS; traced: called with OSDisableInterrupts' result before returning, Dolphin signature
+800C1698 __OSSetInterruptHandler    # OS; Dolphin signature, 28 bytes
+800C16B4 __OSGetInterruptHandler    # OS; Dolphin signature, 20 bytes
+800C16C8 __OSInterruptInit          # OS; Dolphin signature, 116 bytes
+800C173C SetInterruptMask           # OS; Dolphin signature, 728 bytes
+800C1A14 __OSMaskInterrupts         # OS; Dolphin signature, 136 bytes
+800C1A9C __OSUnmaskInterrupts       # OS; Dolphin signature, 136 bytes
+800C1B24 __OSDispatchInterrupt      # OS; Dolphin signature, 836 bytes
+800C1E68 ExternalInterruptHandler   # OS; traced: registered for exception 4; saves the context, then __OSDispatchInterrupt
+800C27E4 __OSModuleInit             # OS; Dolphin signature, 24 bytes
+800C2A3C MEMIntrruptHandler         # OS; Dolphin signature, 108 bytes
+800C2CE0 OSInitMutex                # OS; Dolphin signature, 56 bytes
+800C2D18 OSLockMutex                # OS; Dolphin signature, 220 bytes
+800C2DF4 OSUnlockMutex              # OS; Dolphin signature, 200 bytes
+800C2EBC __OSUnlockAllMutex         # OS; Dolphin signature, 112 bytes
+800C2FE8 Run                        # OS; Dolphin signature, 16 bytes
+800C32C0 __OSDoHotReset             # OS; Dolphin signature, 72 bytes
+800C35B0 __OSResetSWInterruptHandler# OS; Dolphin signature, 244 bytes
+800C36A4 OSGetResetButtonState      # OS; Dolphin signature, 664 bytes
+800C395C WriteSramCallback          # OS; Dolphin signature, 96 bytes
+800C39BC WriteSram                  # OS; Dolphin signature, 280 bytes
+800C3C08 __OSLockSram               # OS; Dolphin signature, 92 bytes
+800C3C64 __OSLockSramEx             # OS; Dolphin signature, 92 bytes
+800C4020 OSGetSoundMode             # OS; Dolphin signature, 128 bytes
+800C40A0 OSSetSoundMode             # OS; Dolphin signature, 164 bytes
+800C4144 OSGetLanguage              # OS; Dolphin signature, 108 bytes
+800C41B0 OSGetWirelessID            # OS; Dolphin signature, 132 bytes
+800C4234 OSSetWirelessID            # OS; Dolphin signature, 172 bytes
+800C42E0 OSInitSemaphore            # OS; code: four functions in OSSemaphore.c order; this one stores the count
+800C4338 OSWaitSemaphore            # OS; traced: sleeps the thread on the semaphore queue while the count is 0
+800C43A8 OSTryWaitSemaphore         # OS; code: as OSWaitSemaphore without sleeping
+800C43FC OSSignalSemaphore          # OS; traced: raises the count and calls OSWakeupThread on the queue
+800C447C __OSInitSystemCall         # OS; Dolphin signature, 100 bytes
+800C44E4 __OSThreadInit             # OS; Dolphin signature, 344 bytes
+800C470C UnsetRun                   # OS; Dolphin signature, 104 bytes
+800C4774 __OSGetEffectivePriority   # OS; Dolphin signature, 60 bytes
+800C47B0 SetEffectivePriority       # OS; Dolphin signature, 448 bytes
+800C4970 __OSPromoteThread          # OS; Dolphin signature, 80 bytes
+800C4BE8 __OSReschedule             # OS; Dolphin signature, 48 bytes
+800C4C18 OSYieldThread              # OS; Dolphin signature, 60 bytes
+800C4C54 OSCreateThread             # OS; code: between OSYieldThread and OSCancelThread; callers follow it with OSResumeThread
+800C4F20 OSCancelThread             # OS; Dolphin signature, 444 bytes
+800C521C OSResumeThread             # OS; Dolphin signature, 648 bytes
+800C54A4 OSSuspendThread            # OS; Dolphin signature, 368 bytes
+800C5614 OSSleepThread              # OS; traced: called with a thread-queue address; ends in the scheduler, Dolphin signature
+800C5700 OSWakeupThread             # OS; Dolphin signature, 260 bytes
+800C58CC OSClearStack               # OS; Dolphin signature, 172 bytes
+800C5978 OSGetTime                  # OS; Dolphin signature, 24 bytes
+800C5998 __OSGetSystemTime          # OS; Dolphin signature, 100 bytes
+800C5E04 PADOriginCallback          # PAD; Dolphin signature, 196 bytes
+800C5F88 PADProbeCallback           # PAD; Dolphin signature, 216 bytes
+800C6060 PADTypeAndStatusCallback   # PAD; Dolphin signature, 812 bytes
+800C65C0 PADInit                    # PAD; version string
+800C6CE0 PADSetSpec                 # PAD; Dolphin signature, 96 bytes
+800C75B4 SamplingHandler            # PAD; Dolphin signature, 96 bytes
+800C7614 PADSetSamplingCallback     # PAD; Dolphin signature, 84 bytes
+800C7738 AIInitDMA                  # AI; Dolphin signature, 136 bytes
+800C77C0 AIStartDMA                 # AI; Dolphin signature, 24 bytes
+800C77D8 AIStopDMA                  # AI; Dolphin signature, 24 bytes
+800C77F8 AISetStreamPlayState       # AI; Dolphin signature, 216 bytes
+800C78E0 AISetDSPSampleRate         # AI; Dolphin signature, 224 bytes
+800C79C0 AIGetDSPSampleRate         # AI; Dolphin signature, 20 bytes
+800C79D4 __AI_set_stream_sample_rate# AI; Dolphin signature, 212 bytes
+800C7B10 AIInit                     # AI; version string, Dolphin signature
+800C7C88 __AISHandler               # AI; Dolphin signature, 124 bytes
+800C7D04 __AIDHandler               # AI; Dolphin signature, 172 bytes
+800C7DB0 __AICallbackStackSwitch    # AI; Dolphin signature, 88 bytes
+800C7E08 __AI_SRC_INIT              # AI; Dolphin signature, 484 bytes
+8017C444 SIIsChanBusy               # SI; Dolphin signature, 60 bytes
+8017C480 CompleteTransfer           # SI; Dolphin signature, 764 bytes
+8017C77C SIInterruptHandler         # SI; Dolphin signature, 836 bytes
+8017CAC0 SIEnablePollingInterrupt   # SI; Dolphin signature, 152 bytes
+8017CB58 SIRegisterPollingHandler   # SI; Dolphin signature, 204 bytes
+8017CC24 SIUnregisterPollingHandler # SI; Dolphin signature, 244 bytes
+8017CD18 SIInit                     # SI; version string, Dolphin signature
+8017CDCC __SITransfer               # SI; Dolphin signature, 524 bytes
+8017CFD8 SIGetStatus                # SI; Dolphin signature, 124 bytes
+8017D054 SISetCommand               # SI; Dolphin signature, 20 bytes
+8017D068 SITransferCommands         # SI; Dolphin signature, 16 bytes
+8017D078 SISetXY                    # SI; Dolphin signature, 108 bytes
+8017D0E4 SIEnablePolling            # SI; Dolphin signature, 156 bytes
+8017D180 SIDisablePolling           # SI; Dolphin signature, 108 bytes
+8017D1EC SIGetResponseRaw           # SI; Dolphin signature, 212 bytes
+8017D2C0 SIGetResponse              # SI; Dolphin signature, 196 bytes
+8017D410 SITransfer                 # SI; Dolphin signature, 364 bytes
+8017D57C GetTypeCallback            # SI; Dolphin signature, 664 bytes
+8017D814 SIGetType                  # SI; Dolphin signature, 452 bytes
+8017D9D8 SIGetTypeAsync             # SI; Dolphin signature, 316 bytes
+8017DDDC SISetSamplingRate          # SI; Dolphin signature, 228 bytes
+8017DEC0 SIRefreshSamplingRate      # SI; Dolphin signature, 36 bytes
+8017FB7C EXIImm                     # EXI; Dolphin signature, 604 bytes
+8017FDD8 EXIImmEx                   # EXI; Dolphin signature, 160 bytes
+8017FE78 EXIDma                     # EXI; Dolphin signature, 236 bytes
+8018019C EXIClearInterrupts         # EXI; Dolphin signature, 72 bytes
+801801E4 EXISetExiCallback          # EXI; Dolphin signature, 124 bytes
+80180260 __EXIProbe                 # EXI; Dolphin signature, 372 bytes
+801803D4 EXIProbe                   # EXI; Dolphin signature, 128 bytes
+80180454 EXIProbeEx                 # EXI; Dolphin signature, 180 bytes
+80180508 EXIAttach                  # EXI; Dolphin signature, 268 bytes
+80180614 EXIDetach                  # EXI; Dolphin signature, 188 bytes
+801806D0 EXISelect                  # EXI; Dolphin signature, 300 bytes
+801807FC EXIDeselect                # EXI; Dolphin signature, 272 bytes
+8018090C EXIIntrruptHandler         # EXI; Dolphin signature, 200 bytes
+801809D4 TCIntrruptHandler          # EXI; Dolphin signature, 536 bytes
+80180BEC EXTIntrruptHandler         # EXI; Dolphin signature, 208 bytes
+80180CBC EXIInit                    # EXI; version string
+80180DD8 EXILock                    # EXI; Dolphin signature, 244 bytes
+80180ECC EXIUnlock                  # EXI; Dolphin signature, 220 bytes
+80180FA8 EXIGetState                # EXI; Dolphin signature, 24 bytes
+801F36F4 DBWrite                    # DB; Dolphin signature, 608 bytes
+801F3954 DBRead                     # DB; Dolphin signature, 140 bytes
+801F39E0 DBQueryData                # DB; Dolphin signature, 156 bytes
+801F3A7C DBInitInterrupts           # DB; Dolphin signature, 84 bytes
+801F3AD0 DBInitComm                 # DB; Dolphin signature, 120 bytes
+801F3B48 DBGHandler                 # DB; Dolphin signature, 64 bytes
+801F3B88 MWCallback                 # DB; Dolphin signature, 60 bytes
+801F3C70 DBGWrite                   # DB; Dolphin signature, 220 bytes
+801F3D4C DBGRead                    # DB; Dolphin signature, 220 bytes
+801F3ED4 DBGEXIImm                  # DB; Dolphin signature, 664 bytes

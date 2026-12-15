@@ -1,0 +1,59 @@
+# Machine-specific config and anything derived from game files
+local/
+gen/
+# ... and as links: a second working copy (git worktree) links to the first one's
+# (docs/NATIVE.md)
+/local
+/gen
+build/
+build-*/
+out/
+
+# Game data — never commit (CLAUDE.md rule 1)
+*.iso
+*.rvz
+*.gcm
+*.ciso
+*.wbfs
+*.dol
+*.rel
+*.gci
+*.dtm
+*.sav
+*.cnt
+*.lvl
+*.ptr
+*.exe
+*.dll
+# Asset types found on the GRHE41 disc (docs/BINARY.md)
+*.tpl
+*.hxg
+*.hxc
+*.bnh
+*.hst
+*.h4m
+*.thp
+*.bnr
+*.img
+*.nfo
+*.bin
+*.[0-9][0-9][0-9]
+# Emulator / analysis output derived from game code or RAM
+*.raw
+*.s0[0-9]
+*.state
+*.gpr
+*.rep/
+*.gzf
+# Packaged builds (will contain recompiled game code from M1 on)
+*.vpk
+*.velf
+*.self
+
+# OS / editor
+.DS_Store
+*.swp
+.vscode/
+.idea/
+__pycache__/
+*.pyc

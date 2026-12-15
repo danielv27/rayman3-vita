@@ -1,0 +1,5 @@
+# RAM that funcdiff.py does not compare, with the reason. Format: START-END  reason
+# Add a range only after reading the code that writes it.
+
+803AEE20-803AEE40  SI library, time of the last controller-type probe per port: SIGetType stores __OSGetSystemTime() here (8017D814). The two sides' clocks cannot agree to the tick.
+80001A00-80001B00  scratch area of the session's float-register routine (tools/oracle/session.py)

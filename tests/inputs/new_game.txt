@@ -1,0 +1,18 @@
+# From power-on to the first level, with no memory card (format: src/runtime/pad_hw.c).
+# Frame numbers are video frames since boot. Found with --strings, which logs the text
+# on screen.
+
+1500 A              # language screen: confirm English
+1510
+1800 DOWN           # "No Memory Card inserted in Slot A": move from Retry ...
+1810
+1830 A              # ... to "Continue without saving". The trailer video follows (skipped),
+1840                # then the title screen loads (fix.lvl, menumap).
+3000 START          # title screen, "Press START". It needs a long press.
+3060
+3300 A              # "New" (the other entry is "Load")
+3330
+3600 RIGHT          # the memory card question again: Retry -> Continue without saving
+3620
+3660 A              # the intro video (skipped), then the first level loads (intro_10)
+3690

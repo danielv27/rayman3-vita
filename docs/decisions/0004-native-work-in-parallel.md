@@ -1,0 +1,161 @@
+# 0004: Native game code is written in parallel with M1, by subagents
+
+- **Status:** accepted by Daniel on 2026-12-15 ("Yes sounds good to me. Let's do it in
+  parallel with M1")
+- **Date:** 2026-12-15
+- **Decides:** milestone scope (M2 work starts during M1) and who writes it
+
+## Decision
+
+1. **Rewriting game functions natively (M2) starts now, alongside M1.** M1's own tasks
+   and exit criteria are unchanged.
+2. **Subagents on Opus write the functions**, several at once, each in its own git
+   working copy (`docs/NATIVE.md`, "Several at once"). The main session keeps M1: the
+   Vita, the renderer, sound, saves.
+3. **It starts as a pilot:** three subagents, about ten small functions each, all of
+   them functions that call nothing (`tools/native_candidates.py`). The pilot's success
+   rate and cost decide how far to scale it.
+4. **Rule 4 is unchanged and is enforced by the main session, not by the subagent:**
+   every function is tested again with `tools/difftest.py` in the main working copy and
+   read against the original before it is merged.
+
+## The pilot (2026-12-15)
+
+Three subagents on Opus, ten functions each, 13 to 18 minutes each, about 100,000 tokens
+each. All thirty functions passed their tests in the subagents' hands and again in the
+main session's, with other sampling; all thirty matched the original when read against
+it. One was changed at merge (the order of reads and writes in an 84-byte copy, which
+matters only for overlapping records and which no test call exercised).
+
+What the pilot changed in the method:
+
+- Native functions take no game time in the reference build, so the game with them
+  drifted from the game without (over a megabyte of memory differed at frame 8000).
+  They now pass the original's time (`g_charge`), the test checks it on every call, and
+  the difference is down to 1,299 bytes, nearly all of it dead stack
+  (`tools/native_run_diff.py`).
+- The subagents could not tell which branches their tests had covered. The test now
+  prints how many different path lengths it saw; uncovered branches rest on reading.
+- The test took 8 minutes for ten functions; it now runs functions side by side (32
+  in about 4 minutes).
+- `tools/disasm.py` prints the addresses and constants the subagents had to search for.
+  Their findings on float behaviour are in `docs/NATIVE.md`, "Getting a function exact".
+
+## Round 1 (2026-12-15)
+
+Daniel approved scaling up ("Yes"): rounds of about five subagents with twenty functions
+each. Round 1: five writers, 100 functions, 16 to 38 minutes and 115,000 to 136,000
+tokens each; five reviewers, 3 to 5 minutes and about 110,000 tokens each. All 100
+passed the writers' tests, the reviewers' reading and the main session's gate; the game
+with 132 native functions differs from the game with none in the same 1,282 bytes as
+with 32. Changed since the pilot: an independent reviewer per batch (the main session
+no longer reads every function itself); float results are written to both halves of
+the register and the test compares both; the test lists the path lengths it sampled.
+The reviewers' edge cases are in `docs/NATIVE.md`, "Known limits".
+
+## Round 2 (2026-12-15)
+
+Five writers, 100 more functions, all of which passed the writers' tests, the five
+reviewers' reading and the gate: 232 of 8,308. The game with 232 native functions
+differs from the game with none in 1,250 bytes, the same 18 areas as before. Writers
+took 65 to 130 minutes each because of the load on the Mac (next section); reviewers 3
+to 5 minutes. Reviewers asked for three changes, all made at merge: one read moved
+before the writes as in the original, and two comments whose arithmetic was wrong.
+Several functions have paths no call in the scripted run takes (a full list, a null
+pointer, a mode byte that is always 2); each was checked by the reviewer against the
+generated code's blocks and is named in its file.
+
+## Round 3 (2026-12-15)
+
+Five writers, 99 functions listed, 95 merged: 328 of 8,308. Two thirds of this round's
+functions call other functions (through `g_call`), and some are larger (up to 90
+instructions, float work, loops over lists). With the test inside the run, the writers
+took 8 to 19 minutes each (round 2: 65 to 130), the reviewers 5 to 9.
+
+- **The writers found a fault in the new test**, within minutes: a callee's writes were
+  not recorded when a native function called it. Two held their functions back rather
+  than write the callee's work inline to get past the test; it was fixed in
+  `guest.c` and all of them went back in.
+- **The reviewers found no behaviour difference in the 95**, and three things outside
+  them: native code stopped the run on a read through a null pointer where the
+  original reads 0 and goes on (changed: both now get the same answer); float
+  comparisons leave FPSCR bits the natives do not set; and the Vita's `fmaf` (for M3).
+- **Four functions were left out** because nothing in the scripted run makes them do
+  anything (an empty list, a value already set): no test can show them right.
+  `docs/NATIVE.md`, "Known limits".
+- The game with 328 native functions differs from the game with none in 1,314 bytes:
+  the earlier areas, and scratch registers saved with a thread (f1, a condition
+  register byte), which the limits allow.
+
+## Round 4 (2026-12-15)
+
+Five writers, 125 functions listed, 122 merged: 450 of 8,308. The list came from the
+whole run's call counts for the first time. Larger and more float-heavy than before
+(a memory allocator's list functions, a quaternion to a matrix, matrix products,
+transforms by type).
+
+- **Left out:** two functions that do nothing in the run, and one address that is not a
+  function (the shared end of another; the candidate tool now leaves such out).
+- **A writer caught a compiler effect** by sampling a longer stretch of play: a negated
+  fused multiply-add compiled to an instruction that gives +0 where the original gives
+  -0, on three calls in thousands. `guest.h` now has helpers for the four fused
+  operations, and the build no longer lets the compiler merge a product and a sum
+  (`-ffp-contract=off`; a reviewer's point), which could go wrong the other way.
+- **The reviewers found no behaviour difference** in the 122; comments were corrected.
+- **The whole-run comparison showed game data differing** for the first time (float
+  values, about 400 bytes). Traced: it comes in with one allocator function that alone
+  leaves the run identical to the last byte, and two runs with no native code at all
+  differ the same way when only the timing of interrupts differs. The game's state
+  depends on when interrupts land, and native functions shift that. `docs/NATIVE.md`
+  says how to read the comparison from now on; `--atomic-natives` and `--native-range`
+  were added for it.
+
+## Round 5 (2026-12-15)
+
+Five writers, 125 functions listed, 123 merged, and one more after a fix to the test:
+650 of 8,308 with the 76 bare returns. Among them the game's memory allocator (first
+fit, split, merge), its string helpers, list and tree helpers, and more float work.
+The writers were cut off once by the account's usage limit and resumed where they
+stopped.
+
+- **Two faults in the test, both found because writers reported instead of working
+  around:** the marker the test uses as a return address (0xFFFFFFF0) is a number the
+  game can hold, and the test overwrote a register that held it; and a call in which
+  the OS's float-register trap fires cannot be compared (the handler saves registers
+  that differ by design).
+- **The second led to a fault in native code itself, fixed in the runtime:** a native
+  function did not take that trap, so a float result set by a native function could be
+  overwritten when the caller's next float instruction trapped. `g_fpr` and the
+  setters now take the trap first.
+- **`tools/blocks.py` missed blocks** of a function split over two generated files;
+  fixed.
+- **The reviewers found no behaviour difference** in the 123. One function whose
+  callers read r3 was changed from VOID to INT so that the test compares it.
+- **Left out:** one function whose calls in the run all take its empty path.
+
+## The test inside a run (2026-12-15)
+
+Round 2 ran three times slower than round 1: five writers testing at once kept the Mac
+at a load of 35. The test cost 150 seconds of processor time a function, most of it in
+starting the game 80 times and writing a 25 MB state each time. `build/rayman3
+--difftest` now does the comparison inside one run of the game (`src/runtime/guest.c`):
+132 functions in 47 seconds, from about five and a half processor-hours. It compares
+the same things; planted faults of every kind it compares were caught (a wrong result,
+a wrong written value, a write too many, a write too few, half a float result, a wrong
+game time); and the run is unchanged by it. The old method stays as `--slow`.
+
+## Why
+
+8,306 of the game's 8,308 functions are still recompiled. Each has an automatic
+pass/fail test that needs only the Mac, and they are independent of each other: this is
+the part of the project that parallel work shortens. The Vita work is the opposite (one
+console, hard diagnosis) and stays serial.
+
+## Costs and risks
+
+- Tokens: several agents at once.
+- A subagent's report reads as confident when it is wrong. Hence point 4.
+- Functions that call nothing are the easy ones; the rate will fall as the remaining
+  ones get larger and depend on data structures nobody has named yet.
+- Clean room (rule 3) applies to subagents exactly as to the main session, and is
+  stated in every brief.

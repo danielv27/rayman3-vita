@@ -1,0 +1,342 @@
+# Native functions: how one is added
+
+Rule 4: no native function is merged until it passes its differential test against the
+recompiled original. This is the routine.
+
+1. **Read the original.** `local/venv/bin/python tools/disasm.py ADDRESS` prints it;
+   `build/rayman3 --trace-frame N` shows how it is called during frame N.
+2. **Write it** in `src/native/`, as `void Name(void)`. Arguments come from `G_ARG(n)`
+   (and `g_fpr`), the result goes back with `G_RETURN`, and guest memory is reached only
+   through `guest/guest.h` (`g_read32`, `g_write16`, ...). Guest pointers stay 32-bit
+   addresses (rule 8). Say in a comment what the function does and what is still
+   unknown about its data.
+3. **Charge its time.** Guest time in the reference build is counted in executed
+   instructions, and native code executes none. Call `g_charge(n)` with the number the
+   original runs on the same path (one amount per path through the function; the test
+   prints what the original took, so a first guess is corrected in one run). An
+   instruction counts as 1 except those listed in `instruction_cycles` in
+   `local/tools/DolRecomp/src/backend/c_cfg.c`, which is the rule the reference uses:
+   `mulli` 3; `mullw`, `mulhw`, `mulhwu` 5; `divw`, `divwu` 40; `fdivs` 17; `fdiv` 31;
+   `mtspr` (so `mtctr`, `mtlr`) 2; `lmw`, `stmw` 11; `dcbz` 5. Time is charged a block
+   at a time, and the last word is the generated code: the `ctx->downcount -= N` lines
+   for the function in `gen/dolrecomp/generated/chunks/`. Some loops are moved into a
+   helper (`loop_XXXXXXXX`) and charged less per pass than their instructions add up to
+   (the branch back, or the test, is not charged again). `python3 tools/blocks.py
+   ADDRESS` prints the charge of every block of a function from those lines, and with
+   `--callers` every direct call of it. Read them for any path
+   the test did not take: the test cannot correct a charge it never sees. Without
+   it the game with native functions drifts away from the game without: disc reads and
+   interrupts land on other frames.
+4. **List it** in `src/native/natives.def`: `NATIVE(0x8xxxxxxx, Name, VOID|INT|FLOAT)`.
+   Every `.c` file in `src/native/` is built; run `cmake build` once after adding a
+   file. From then on the game runs the native version.
+5. **Test it:** `python3 tools/difftest.py Name` (or no name, for every function; either
+   way one run of the scripted game, about a minute). At sampled calls the game stops,
+   runs the original and the native version from the same state and compares them: they
+   must agree on the return value, on which bytes of RAM they wrote and with what
+   values, on the registers a function must preserve, and on the game time taken. The
+   game then goes on with the original's outcome, so testing does not change the run
+   (checked: the state at frame 8000 is the same byte for byte with and without it). A write that stores the value
+   already there still counts: writes are recorded, not inferred from what changed.
+6. **Count it:** `python3 tools/difftest.py --write-progress` rewrites
+   `docs/PROGRESS.md` when every function passes. `ctest` runs the same tests with fewer samples
+   (`native_functions`).
+7. **Look at the whole run** now and then: `python3 tools/native_run_diff.py` plays the
+   scripted game with and without the native functions and compares the two machines
+   at the same frame. It covers every call and every path the run takes, not a sample,
+   but it is not exact, and what it shows has to be read (below).
+
+### Reading the whole-run comparison
+
+`tools/native_run_diff.py` compares the game with native functions against a run in
+which each of those functions is replaced by its recompiled original run in one piece
+(`build/rayman3 --atomic-natives`): the same functions, uninterruptible in both, taking
+their time from the caller's slice in both. Since 2026-12-15 the two keep the same
+clock: **with 650 functions both runs reach frame 8000 after the same number of
+instructions, and 72 bytes of memory differ.** What may differ, and nothing else:
+
+- the stack below the stack pointer, and frames on other threads' stacks (native code
+  makes no frames);
+- scratch registers saved with a thread (a byte of a condition register, f1);
+- a byte the game itself copies out of such dead stack: it stores small records with
+  padding it never set (one byte at 803B6215; in the reference it is the top byte of a
+  return address a callee's frame left behind).
+
+Anything else is a fault to find: a different instruction count means some call took
+another time than the original (a wrong `g_charge` on a path no sample took), a
+difference in game data means a wrong value. To find it:
+
+- `--native-range FIRST,COUNT` installs only part of `natives.def`: halve the range
+  until one function brings the difference in, then halve the other side to find
+  whether it needs a partner.
+- `build/rayman3 ... --difftest NAME --difftest-every 1 --difftest-samples 100000000`
+  compares every call of one function in the run.
+- `--frame N` shows when a difference begins; `build/call-counts.txt` when the function
+  is called.
+
+`--plain` compares with the recompiled game as it is, where interrupts land inside
+these functions. That differs widely and is not a test: the game measures time, its
+animation follows, and two recompiled runs that differ only in when interrupts land
+already differ in thousands of words of the heap.
+
+What it took to make the comparison exact (each was first a difference that looked like
+a fault): calls made by native functions run inside the caller's slice
+(`call_guest_inside`); the OS's float-register trap is taken by native code where the
+original takes it (`need_float_registers`, on entry of every native function whose
+original has a float instruction, and before any float register is read or set).
+
+## Getting a function exact
+
+What the first thirty functions taught (the pilot of decision 0004):
+
+- **Globals and constants.** r13 = `805DEF80` and r2 = `805E19E0` for the whole run
+  (`docs/BINARY.md`). `tools/disasm.py` prints the address behind every r13- and
+  r2-relative access, and for r2, where the constants are, the value.
+- **Width and sign.** `lbz`/`lhz` zero-extend; `lha`, `extsb`, `extsh` sign-extend;
+  `stb`/`sth` store the low bits. A write that stores the value already there is still
+  a write; a write the original does not make is a failure.
+- **Order.** Keep the original's order of reads and writes (a copy that reads two words
+  before it writes two behaves differently on overlapping memory from one that goes
+  word by word).
+- **Floats in memory** are 32 bits, big-endian: move the bits (`g_read32`/`g_write32`),
+  convert with `memcpy`, never by a numeric cast. A single loaded and stored again
+  (`lfs` then `stfs`) is a 32-bit copy.
+- **Float arithmetic.** `fadds`/`fsubs`/`fmuls`/`fdivs` round to single once;
+  `fmadds`/`fmsubs`/`fnmadds`/`fnmsubs` are fused (one rounding): `g_fmadds`,
+  `g_fmsubs`, `g_fnmadds`, `g_fnmsubs` in `guest/guest.h`. Do not write the negated ones
+  as `-fmaf(...)`: the compiler may merge the minus into the operation, and the result
+  then differs in the sign of a zero (found in round 4 on one call in thousands). The
+  other way round, a product and a sum that are two instructions in the original stay
+  two operations: the build switches the compiler's merging off (`-ffp-contract=off`).
+  On this CPU the
+  second factor of a single-precision multiply is first rounded to 25 bits; the
+  reference does the same (`force_25_bit` in DolRecomp's `cpu.c`). That changes nothing
+  when the factor is a single already, which is the usual case; a factor that is a
+  double-precision result needs the same rounding in native code.
+- **Storing a register as a single** (`stfs` of an argument or a double result) picks
+  bits out of the double; it does not round. See `store_single_bits` in
+  `src/native/float_matrix_vector.c`.
+- **Returning a float.** A result that the original leaves by `lfs` or by single-precision
+  arithmetic goes back with `g_set_fpr_single(1, value)`: this CPU keeps a second copy of
+  a single in the register's other half, and the test compares both halves of f1.
+- **What the test compares.** r3 only for `INT`, f1 only for `FLOAT`. "up to 0 bytes"
+  in a result line means the function wrote no memory and passed on its return value.
+- **What the test does not tell.** Which branches the sampled calls took. The instruction
+  result line lists the path lengths the sampled calls had and how many calls had each:
+  a path whose length is not listed was not run. Such paths rest on reading the code, so read every
+  branch against the disassembly, and say in the report which ones no call covered.
+
+Not compared: the stack below the caller's stack pointer (dead after the return; native
+code keeps its locals on the host stack), and the registers a function may clobber.
+
+A float tolerance, if a function ever needs one, is written next to its entry in
+`natives.def` and in the function's comment (rule 4). None so far: results are bit-exact.
+
+`build/rayman3 --no-native` runs everything recompiled. That is the reference, and what
+`tools/oracle/funcdiff.py` checks against Dolphin.
+
+## A function that calls other functions
+
+A native function calls another game function with `g_call(ADDRESS)`: arguments first,
+into the registers the callee reads (`g_set_gpr(3, ...)`, `g_set_fpr(1, ...)`), the
+result afterwards from `g_gpr(3)` or `g_fpr(1)`. `g_call` runs the callee's native
+version if it has one and the recompiled one otherwise; under the differential test
+the callee is always the recompiled one, so a caller is tested on its own.
+
+`src/native/cursor_step_test.c` is the example. The test's "instructions in the
+original" and path lengths for such a function include the callee's time.
+
+- **Arguments and results as the original has them.** Pass what the original passes,
+  in the same registers, and nothing more: a callee may read a register the original
+  caller happened to leave set (r4 still holding the caller's own second argument is
+  common). When in doubt, set every argument register the original sets before the
+  call and leave the others alone.
+- **Order.** Calls, reads and writes in the original's order: a callee may read what
+  the caller has just written, or write what the caller reads next. Read a value again
+  after a call if the original reads it again.
+- **Time.** Charge the caller's own instructions only, by block, as the generated code
+  does (`ctx->downcount -= N` in `gen/dolrecomp/generated/chunks/`); the callee passes
+  its own time. The block with the `bl` is charged before the call.
+- **The stack frame** (`stwu r1`, the saved link register, saved registers) is not
+  reproduced: it is below the caller's stack pointer, or in the link-register slot the
+  test leaves out. Registers the original saves and restores (r14-r31) are simply not
+  touched. The exception is a temporary in the frame whose address goes to a callee:
+  write it at the original's address (the frame's size below the caller's stack
+  pointer, plus its offset), set r1 to the frame for the call as the original has it,
+  and put r1 back on every path (`Vec3TimesMatrix3x3_Safe_800778A8`).
+- **A jump to another function at the end** (`b` instead of `bl`, a tail call) is a call
+  whose result is returned as it comes.
+
+## Writing a batch
+
+For a subagent given a list of functions (`build/batch.txt` in its working copy).
+
+- Work only in the working copy named in the brief; `local` and `gen` in it are links
+  to shared data and read-only. The repository above it is another session's.
+- Off limits: `tools/oracle/`, `tools/vita/`, `tests/oracle_*.py`, `ctest`, Dolphin,
+  `tools/difftest.py --write-progress`.
+- Change nothing outside `src/native/`. There: new `.c` files, whose names end with the
+  suffix the brief gives (two batches must not create a file of one name), and new
+  lines in `natives.def`. Existing `.c` files are not edited; a function that belongs
+  in one goes into a new file, and the report says so. A function whose name only says
+  what it reads gets its address as a suffix (`GetField24_8007D8E8`).
+- Rule 3 of `CLAUDE.md` (clean room) binds a subagent as anyone: knowledge comes from
+  disassembling this binary and from public documentation only. Rule 1: no disassembly
+  listings and no recompiled C in any file (a comment that says what code does is fine).
+- For each function: the routine at the top of this file. Comments say what the
+  function does, its arguments and result, and what is not known about its data; where
+  they name callers, they say whether those are all callers or the ones seen in the
+  scripted run.
+- Test all functions of the batch together and often: `python3 tools/difftest.py
+  --build build/rayman3 Name1 Name2 ...` takes about a minute. (In zsh a variable
+  holding several names is one argument: write `${=NAMES}`. On macOS, `sed` does not
+  take `\|` in a pattern.) With `--every 1` the test takes the first 400 calls after
+  `--from-frame`, so a rare path is found with a larger `--every` over a long range,
+  or several narrow ranges. Write the output to a
+  file in the scratch folder the brief names, and read all of it.
+- A function that is never called in the run, or shows nothing (try other frame ranges
+  with `--from-frame`/`--to-frame`), or still fails after three real attempts, is taken
+  out again (no line in `natives.def`, no code) and reported. The test is never
+  loosened or bypassed.
+- At the end: one more test of everything, the output kept; one commit on the batch's
+  branch (`git add src/native && git commit`), not pushed, not merged.
+- The report, as plain text: a table with a row per function (address, name, file,
+  VOID/INT/FLOAT, what it does in one line, the test's result line verbatim); for every
+  function with more than one path, each path with its `g_charge` and whether a sampled
+  call took it or it rests on reading; functions left out, with the reason and what was
+  tried; functions that belong in an existing file; what in the tools, the docs or the
+  brief was wrong or missing; and which statements about what a function is for are
+  shown by the code and which are guesses.
+
+## What to write next
+
+`local/venv/bin/python tools/native_candidates.py` lists the game's functions that call
+nothing but native functions, are at most 40 instructions long (`--max-instructions`)
+and are called somewhere in the scripted run, most-called first, with the first and
+last frame that calls each. The calls are counted over the whole run
+(`build/rayman3 --count-calls`): 4,501 of the 9,712 functions are called in it, and
+with 328 native, 1,022 functions of up to 120 instructions qualify (2,682 with
+`--any-callee`, which also lists functions that call ones not native yet).
+
+Functions that call others come after the ones they call, for now. That order is a
+choice, not a need: a native function may call recompiled code. What stops native code
+from going far up the call tree today is that no interrupt is taken while a native
+function runs, however long its callees run (`g_call`); the recompiled game takes them
+at any block. A function high in the tree would hold them back for a whole frame.
+Before that, each of the game's threads needs a stack of its own on the host, so that
+a native function can be left in the middle and come back (planned; `docs/ROADMAP.md`).
+
+A function the scripted run never calls cannot be tested and is not written yet: more
+recorded play is what unlocks it (5,211 functions today).
+
+## Several at once (decision 0004)
+
+Native functions are independent of each other and each has its own test, so several
+can be written side by side, by subagents on Opus, each in its own working copy:
+
+```sh
+git worktree add ../r3-native-1 -b native-1          # a second working copy, on a branch
+cd ../r3-native-1
+ln -s /path/to/rayman3-vita/local local              # the disc, tools and Python environment
+ln -s /path/to/rayman3-vita/gen gen                  # the recompiled game (read-only here)
+cmake -S . -B build -G Ninja && ninja -C build       # about half a minute
+python3 tools/difftest.py --build build/rayman3 Name
+```
+
+In a working copy like this, `config/` and `tools/recomp/` are left alone: changing them
+would regenerate the shared `gen/`. Each working copy adds its own files to
+`src/native/` and its own lines to `natives.def` (merged line by line, `.gitattributes`).
+
+Nothing is merged on a writer's word. Each batch is read against the original by a
+second subagent that did not write it (every function, every branch, the `g_charge` of
+every path, the callers of functions declared `VOID`); the main session reads its
+report and anything it flags. Then, with all batches merged, the main session runs
+`tools/difftest.py` on every function with other sampling than the writers used
+(`--every`), runs `tools/native_run_diff.py`, and only then commits and runs
+`--write-progress`. Writers add new files only: two batches editing one file collide,
+and so do two files of one name. Functions that belong together are moved together
+later, in one pass.
+
+## Reviewing a batch
+
+For the second subagent, which has not written the functions and changes no file. The
+writer's tests passed, but a test covers only the paths its sampled calls took; the
+review is the part a test cannot do. Read every function of the batch's last commit
+(`git show --stat HEAD`; `git show HEAD -- src/native/natives.def` lists them) against
+the original, `local/venv/bin/python tools/disasm.py ADDRESS`, on every path:
+
+- every memory read and write: address, width, zero- or sign-extension, value;
+- the order of reads and writes where it could matter (a write that changes a later
+  read; source and destination that overlap);
+- writes the original makes and the native does not, and the reverse (storing an
+  unchanged value is still a write);
+- the return value and its kind. For `VOID`: does the original compute something in r3
+  that a caller reads? Look at the callers;
+- comparisons, signed against unsigned, and the exact condition of each branch;
+- arithmetic that wraps at 32 bits, shifts and masks (`rlwinm` and friends), float
+  operations (one rounding or two, fused multiply-add, the order and signs of terms);
+- `g_charge` on every path. A charge the writer's test confirmed on a sampled path is
+  right; count the others yourself. The recompiled reference under
+  `gen/dolrecomp/generated/chunks/` shows the amount per block (`ctx->downcount -= N`;
+  `python3 tools/blocks.py ADDRESS --callers` prints them, and the function's callers);
+- the comments: do they claim what the disassembly does not show?
+
+Do not edit, build, commit or run tests (the machine is shared). Report, in this order:
+findings, most serious first, each with the function, the path or instruction, what the
+original does, what the native does, and how sure you are; then one line per function
+("matches on every path" or the finding's number); then the paths no test covered and
+whether your reading of each agrees with the native code, charge included; then what
+you could not verify. What is in "Known limits" below need not be reported again unless
+a function depends on it more than usual.
+
+## Known limits
+
+What a native function is not held to, as of 2026-12-15 (each was raised by a reviewer):
+
+- **Invalid float inputs.** With a NaN or an infinity going into float arithmetic, which
+  NaN comes out (its sign and payload) can differ from the original: PowerPC and the
+  host choose between two NaN operands differently. No sampled call has had such input.
+- **Float status.** The FPSCR status bits are not updated, and non-default rounding
+  modes and enabled float exceptions are not honoured. Every state captured so far has
+  FPSCR 0. A float comparison in the original sets four of those bits on every call,
+  not only on bad input; the game reads FPSCR in two places only (a getter at 800A8D20
+  and the save of a thread's float registers at 800C0888), and the whole-run comparison
+  (`tools/native_run_diff.py`) would show it reaching memory.
+- **The float registers belong to one thread at a time.** The game's OS swaps them in
+  when a thread's first float instruction traps. `g_fpr`, `g_set_fpr` and
+  `g_set_fpr_single` take that trap first when it is due (`src/runtime/guest.c`), so a
+  native function reads its own thread's arguments and its float result is not lost.
+  A native function that only moves float bits through memory does not trap where the
+  original would; the swap then happens at the thread's next float instruction. The
+  differential test does not compare a call in which the trap is taken (the handler
+  saves registers as they stand, and those differ by design): it counts it with the
+  calls that reach hardware.
+- **Addresses outside RAM** (a null pointer followed, mostly): native code gets what
+  recompiled code gets, a logged access answered with 0, and goes on
+  (`src/runtime/guest.c`). The differential test cannot compare such a call (it runs
+  once), so these paths rest on reading.
+- **Interrupts inside loops.** The recompiled code can be interrupted in the middle of a
+  loop, and after a call; a native function runs to its end and passes its whole time
+  at once.
+- **Registers a function may clobber** are left as they were, where the original leaves
+  scratch values (callers of every `VOID` function were checked for reading r3). That
+  goes for r0, r4-r12, f0-f13, the condition register's volatile fields and the carry
+  bit. They reach memory when a thread's registers are saved, so the whole-run
+  comparison shows them (with 328 functions: f1, FPSCR, one byte of a saved condition
+  register), next to stack frames the original made and native code does not.
+- **For the Vita (M3), not yet checked:** the Vita has no fused multiply-add instruction,
+  so `fmaf` there comes from its maths library and may round twice; and if its float
+  unit runs in flush-to-zero mode, very small (denormal) values come out as zero (a
+  float comparison could then give another answer). The differential test runs on the
+  Mac only. Native functions that use `fmaf` as of round 4: `Vec3_CrossW1` and its
+  neighbours, `AccumulateScaledVectors_801407E8`, `Vec4TimesMatrix4x4_80077E84`,
+  `Matrix3x3_TimesTransposed_80078944`, `Vec3_ProjectOntoPlaneAlong_8007E04C` (`grep
+  fmaf src/native`). Where
+  the product is exact in double (two singles), the reference's result can be had
+  without a fused instruction: a double add, the correction at a halfway point, one
+  rounding.
+- **Paths the scripted run never takes.** A function is merged when the calls the run
+  does make all agree and a reviewer has read every other path against the original.
+  A function whose calls in the run do nothing at all (a list that is always empty, a
+  value that is always already set) is left out until a run exercises it; four were in
+  round 3 (80135554, 8013EE9C, 801637C8, 8008F5E0).

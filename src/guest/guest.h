@@ -1,0 +1,72 @@
+// The guest: the GameCube program and its memory, as native code sees them.
+//
+// Native code and tests use only this header to reach the game. Nothing here names the
+// recompiler, so it can be swapped (docs/decisions/0001-recompiler.md) by rewriting
+// src/runtime/guest.c alone.
+//
+// Guest addresses are 32-bit GameCube virtual addresses (0x80000000-based), never host
+// pointers (CLAUDE.md rule 8). Multi-byte values in guest memory are big-endian; the
+// g_read/g_write functions convert.
+#ifndef R3_GUEST_H
+#define R3_GUEST_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+// --- Registers. A native replacement reads its arguments from r3.. and f1.., and
+// returns in r3 (or f1), as the PowerPC EABI passes them.
+uint32_t g_gpr(int n);
+void g_set_gpr(int n, uint32_t value);
+double g_fpr(int n);
+void g_set_fpr(int n, double value);
+// A single-precision result (what lfs and the single-precision arithmetic leave): this
+// CPU keeps a second copy of it in the register's other half, and so must native code.
+void g_set_fpr_single(int n, double value);
+uint32_t g_lr(void);  // return address of the current guest call
+
+// --- PowerPC's fused single-precision operations on single values: the product and the
+// sum with one rounding, and for the two negated ones the sign changed after the
+// rounding (so a zero result has the opposite sign to the un-negated operation's).
+// Use these, not fmaf with a minus sign in front: a compiler may turn -fmaf(a, c, b)
+// into an instruction that computes (-a*c) - b, whose zero has the other sign.
+float g_fmadds(float a, float c, float b);   // a*c + b
+float g_fmsubs(float a, float c, float b);   // a*c - b
+float g_fnmadds(float a, float c, float b);  // -(a*c + b)
+float g_fnmsubs(float a, float c, float b);  // -(a*c - b)
+#define G_ARG(n) g_gpr(3 + (n))
+#define G_RETURN(value) g_set_gpr(3, (uint32_t)(value))
+
+// --- Memory.
+void *g_ptr(uint32_t addr, uint32_t size);  // host pointer to guest RAM, or NULL if out of range
+uint8_t g_read8(uint32_t addr);
+uint16_t g_read16(uint32_t addr);
+uint32_t g_read32(uint32_t addr);
+void g_write8(uint32_t addr, uint8_t value);
+void g_write16(uint32_t addr, uint16_t value);
+void g_write32(uint32_t addr, uint32_t value);
+const char *g_cstr(uint32_t addr);  // NUL-terminated guest string, or "" if out of range
+
+// --- Functions.
+typedef void (*GuestNative)(void);
+uint32_t g_sym(const char *name);        // address of a named function, 0 if unknown
+const char *g_name(uint32_t addr);       // name of the function starting at addr, or NULL
+// Run `fn` in place of the guest function. Returns false if the name or address is not
+// a known function start.
+bool g_replace(const char *name, GuestNative fn);
+bool g_replace_at(uint32_t addr, GuestNative fn);
+// Run `fn` each time the guest function at addr is entered; the function then runs as usual.
+bool g_hook_at(uint32_t addr, GuestNative fn);
+// Call a guest function and return when it returns. Set arguments with g_set_gpr first.
+// g_call runs the replacement if there is one; g_call_original always runs the
+// recompiled code (differential tests compare the two). The callee must not block or
+// switch threads.
+void g_call(uint32_t addr);
+// Guest time is counted in executed instructions (runtime/guest.c), and the recompiled
+// code counts as it runs. A native function passes as much time as its original would
+// have on the same path, so that the game with native functions keeps in step with the
+// game without them (disc reads, interrupts and the clock land where they did).
+// tools/difftest.py checks the amount on every sampled call. docs/NATIVE.md.
+void g_charge(unsigned instructions);
+void g_call_original(uint32_t addr);
+
+#endif

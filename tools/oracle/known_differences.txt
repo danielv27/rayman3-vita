@@ -1,0 +1,7 @@
+# RAM ranges that legitimately differ between Dolphin and our build. compare.py skips them.
+# Format: START-END   # reason   (hex guest addresses, END exclusive)
+80001800-8000180C   # Dolphin only: HLE hook and "STUBHAXX" tag for homebrew reloading
+81200000-8121B0C8   # the disc's apploader and its data: Dolphin runs it at boot, we do not
+812FFF80-81300010   # Dolphin's apploader report hook (blr at 81300000) and nearby stack
+815664E0-81566550   # boot ROM stack (r1 = 81566550) used while Dolphin ran the apploader
+800030D4-800030D8   # written by the disc's apploader (stores at 81200BFC, 81200C08); no game code reads it

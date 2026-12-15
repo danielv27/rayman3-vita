@@ -1,0 +1,15 @@
+# Copy to local/paths.toml and fill in. local/ is never committed.
+
+[gamecube]
+image = "/path/to/Rayman 3 - Hoodlum Havoc (USA) (En,Fr,De,Es,It).rvz"
+game_id = "GRHE41"
+sha1 = "3941d6fc1e312bc89e1f54579e687fbfda2b1127"
+
+[pc_reference]
+dvd_image = "/path/to/Rayman 3 - Hoodlum Havoc (USA) (En,Fr,De,Es,It) (Rerelease).iso"
+
+[dolphin]
+app = "/Applications/Dolphin.app"   # adjust if installed elsewhere
+
+[vita]
+ip = ""   # Vita's local IP for FTP / vitacompanion

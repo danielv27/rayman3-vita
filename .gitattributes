@@ -1,0 +1,2 @@
+# One line per native function, added by several branches at once: keep both sides.
+src/native/natives.def merge=union
