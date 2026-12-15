@@ -384,6 +384,25 @@ void g_set_fpr_single(int n, double value) {
     cpu.fpr[n] = cpu.ps1[n] = value;
 }
 
+// As the reference's force_single (DolRecomp, cpu.c).
+float g_single(double value) {
+    bool non_ieee = cpu.fpscr & 4;
+    if (non_ieee) {
+        uint64_t bits;
+        memcpy(&bits, &value, sizeof bits);
+        if ((bits & 0x7FFFFFFFFFFFFFFFull) < 0x3810000000000000ull) {  // below 2^-126, zero included
+            uint32_t zero = (uint32_t)(bits >> 32) & 0x80000000u;
+            float flushed;
+            memcpy(&flushed, &zero, sizeof flushed);
+            return flushed;
+        }
+    }
+    float result = (float)value;
+    if (non_ieee && fpclassify(result) == FP_SUBNORMAL)
+        return copysignf(0.0f, result);
+    return result;
+}
+
 // The fused operations. The rounded result goes through memory before its sign is
 // changed, so that the compiler cannot merge the change into the operation.
 float g_fmadds(float a, float c, float b) { return fmaf(a, c, b); }

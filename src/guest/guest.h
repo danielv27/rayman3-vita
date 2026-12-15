@@ -24,6 +24,14 @@ void g_set_fpr(int n, double value);
 void g_set_fpr_single(int n, double value);
 uint32_t g_lr(void);  // return address of the current guest call
 
+// --- The result of a single-precision instruction (fadds, fsubs, fmuls, fdivs, frsp),
+// from its value worked out in double: rounded once to single, and in the float unit's
+// non-IEEE mode (FPSCR[NI], which this game runs in) made a zero of the same sign when
+// it is below the smallest normal single. So: g_single((double)a * b), not a * b, when
+// a result that small is possible. The fused operations below are not treated so by
+// the reference, and do not go through this.
+float g_single(double value);
+
 // --- PowerPC's fused single-precision operations on single values: the product and the
 // sum with one rounding, and for the two negated ones the sign changed after the
 // rounding (so a zero result has the opposite sign to the un-negated operation's).

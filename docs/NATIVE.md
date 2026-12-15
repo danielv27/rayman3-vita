@@ -52,15 +52,16 @@ recompiled original. This is the routine.
 which each of those functions is replaced by its recompiled original run in one piece
 (`build/rayman3 --atomic-natives`): the same functions, uninterruptible in both, taking
 their time from the caller's slice in both. Since 2026-12-15 the two keep the same
-clock: **with 650 functions both runs reach frame 8000 after the same number of
-instructions, and 72 bytes of memory differ.** What may differ, and nothing else:
+clock: **with 774 functions both runs reach frame 8000 after the same number of
+instructions, and 105 bytes of memory differ.** What may differ, and nothing else:
 
 - the stack below the stack pointer, and frames on other threads' stacks (native code
   makes no frames);
 - scratch registers saved with a thread (a byte of a condition register, f1);
 - a byte the game itself copies out of such dead stack: it stores small records with
-  padding it never set (one byte at 803B6215; in the reference it is the top byte of a
-  return address a callee's frame left behind).
+  padding it never set (single bytes at 803B5999, 803B61B5 and 803B6215; in the
+  reference they are bytes a callee's frame left behind, the top of a return address
+  or of a marker a function keeps in its frame).
 
 Anything else is a fault to find: a different instruction count means some call took
 another time than the original (a wrong `g_charge` on a path no sample took), a
@@ -101,7 +102,8 @@ What the first thirty functions taught (the pilot of decision 0004):
 - **Floats in memory** are 32 bits, big-endian: move the bits (`g_read32`/`g_write32`),
   convert with `memcpy`, never by a numeric cast. A single loaded and stored again
   (`lfs` then `stfs`) is a 32-bit copy.
-- **Float arithmetic.** `fadds`/`fsubs`/`fmuls`/`fdivs` round to single once;
+- **Float arithmetic.** `fadds`/`fsubs`/`fmuls`/`fdivs` round to single once
+  (`g_single`, which also applies the game's non-IEEE mode; see "Known limits");
   `fmadds`/`fmsubs`/`fnmadds`/`fnmsubs` are fused (one rounding): `g_fmadds`,
   `g_fmsubs`, `g_fnmadds`, `g_fnmsubs` in `guest/guest.h`. Do not write the negated ones
   as `-fmaf(...)`: the compiler may merge the minus into the operation, and the result
@@ -297,8 +299,15 @@ What a native function is not held to, as of 2026-12-15 (each was raised by a re
   NaN comes out (its sign and payload) can differ from the original: PowerPC and the
   host choose between two NaN operands differently. No sampled call has had such input.
 - **Float status.** The FPSCR status bits are not updated, and non-default rounding
-  modes and enabled float exceptions are not honoured. Every state captured so far has
-  FPSCR 0. A float comparison in the original sets four of those bits on every call,
+  modes and enabled float exceptions are not honoured. **The game runs with FPSCR[NI]
+  set** (the non-IEEE mode; found in round 6, where a function's products came out
+  below the smallest normal single on 9 of 34 calls): a single-precision result that
+  small becomes a zero of the same sign. `g_single(value in double)` in `guest/guest.h`
+  rounds as the reference does, with that; new float code uses it for every `fadds`,
+  `fsubs`, `fmuls`, `fdivs` result that could be that small. The float functions
+  written before it (rounds 1 to 6) use plain float arithmetic: right unless such a
+  result occurs, which no compared call and no whole-run comparison has shown; they
+  are to be moved over in one pass. A float comparison in the original sets four of those bits on every call,
   not only on bad input; the game reads FPSCR in two places only (a getter at 800A8D20
   and the save of a thread's float registers at 800C0888), and the whole-run comparison
   (`tools/native_run_diff.py`) would show it reaching memory.

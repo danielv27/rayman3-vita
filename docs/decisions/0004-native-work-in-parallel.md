@@ -133,6 +133,25 @@ stopped.
   callers read r3 was changed from VOID to INT so that the test compares it.
 - **Left out:** one function whose calls in the run all take its empty path.
 
+## Round 6 (2026-12-15)
+
+Five writers, 125 functions listed, 121 merged, and three more that the writers had to
+leave out as untestable and that are testable once declared as returning a value: 774
+of 8,308. Tree walks and lookups, a record pool, a text scanner, more float work.
+
+- **A writer found that the game runs its float unit in non-IEEE mode** (FPSCR[NI]):
+  a single result below the smallest normal single becomes zero. A function failed on
+  9 of 34 calls for it and was held back. `g_single` in `guest.h` now rounds as the
+  reference does; the notes said FPSCR was 0, which was wrong. Float functions written
+  before use plain arithmetic and are to be moved over in one pass.
+- **A reviewer found a wrong result** on an input that cannot occur (a pointer at the
+  top of the address space); corrected. **The compiler found another:** a signed
+  compare written against an unsigned constant, which no reviewer saw; corrected.
+- **The whole-run comparison**, exact since round 5, is now part of the merge: same
+  instruction count with and without, 105 bytes differing, all dead stack, scratch
+  registers and padding bytes copied from dead stack.
+- **Left out:** the function that needs `g_single` (8013D6A8), for the next round.
+
 ## The test inside a run (2026-12-15)
 
 Round 2 ran three times slower than round 1: five writers testing at once kept the Mac
