@@ -14,7 +14,7 @@ The calls are counted in one run of the game (build/rayman3 --count-calls), kept
 build/ until the build or the script is newer.
 
 Usage: local/venv/bin/python tools/native_candidates.py [--max-instructions N] [--any-callee]
-                                                         [--build BINARY]
+                                                         [--build BINARY] [--input SCRIPT] [--frames N]
 Needs capstone (docs/TOOLCHAIN.md) and the Mac build.
 """
 import argparse
@@ -37,12 +37,13 @@ from difftest import NOT_GAME, natives  # noqa: E402
 INPUT = "tests/inputs/first_level_random.txt"
 
 
-def calls_in_run(build, frames=9000):
-    """-> {function address: (calls, first frame, last frame)} over the scripted run."""
-    counts = pathlib.Path(build).parent / "call-counts.txt"
-    newest = max(pathlib.Path(build).stat().st_mtime, (ROOT / INPUT).stat().st_mtime)
+def calls_in_run(build, script=INPUT, frames=9000):
+    """-> {function address: (calls, first frame, last frame)} over a recorded run."""
+    name = "call-counts.txt" if script == INPUT and frames == 9000 else f"call-counts-{pathlib.Path(script).stem}-{frames}.txt"
+    counts = pathlib.Path(build).parent / name
+    newest = max(pathlib.Path(build).stat().st_mtime, (ROOT / script).stat().st_mtime)
     if not counts.exists() or counts.stat().st_mtime < newest:
-        subprocess.run([build, "--no-native", "--input", INPUT, "--frames", str(frames), "--count-calls", str(counts)],
+        subprocess.run([build, "--no-native", "--input", script, "--frames", str(frames), "--count-calls", str(counts)],
                        capture_output=True, cwd=ROOT, check=True)
     return {int(a, 16): (int(n), int(first), int(last)) for a, n, first, last in (line.split() for line in counts.read_text().splitlines())}
 
@@ -91,13 +92,15 @@ def main():
     parser.add_argument("--max-instructions", type=int, default=40)
     parser.add_argument("--any-callee", action="store_true", help="also functions that call ones not native yet")
     parser.add_argument("--build", default=str(ROOT / "build" / "rayman3"))
+    parser.add_argument("--input", default=INPUT, help="the recorded run to count calls in (default: the scripted first level)")
+    parser.add_argument("--frames", type=int, default=9000, help="how many video frames of it to run")
     args = parser.parse_args()
 
     dol = Dol((ROOT / "local/work/disc/sys/main.dol").read_bytes())
     starts = sorted(find_functions(dol))
     following = dict(zip(starts, starts[1:]))
     done = {address for address, _, _ in natives()}
-    called = calls_in_run(args.build)
+    called = calls_in_run(args.build, args.input, args.frames)
 
     md = capstone.Cs(capstone.CS_ARCH_PPC, capstone.CS_MODE_32 | capstone.CS_MODE_BIG_ENDIAN)
     rows = []
@@ -113,7 +116,7 @@ def main():
         rows.append((count, address, size, floats, frame, first, last, native_calls, calls))
     rows.sort(reverse=True)
     print(f"{len(rows)} candidates: {'calling anything by name' if args.any_callee else 'calling nothing that is not native'}, "
-          f"at most {args.max_instructions} instructions, called in the scripted run\n")
+          f"at most {args.max_instructions} instructions, called in the run ({args.input}, {args.frames} frames)\n")
     print("| Address | Instructions | Calls in the run | First frame | Last frame | Floats | Stack frame | Calls of native functions | Calls others |")
     print("|---|---|---|---|---|---|---|---|---|")
     for count, address, size, floats, frame, first, last, native_calls, calls in rows:
