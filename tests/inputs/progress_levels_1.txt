@@ -1,0 +1,165 @@
+# Progress through the levels, part 1: the opening of tests/inputs/new_game.txt, then seeded
+# random play in the first map (the flight, intro_10). Made with
+#   tools/oracle/make_inputs.py tests/inputs/new_game.txt 4400 20000 81
+# and cut off after frame 8000: this seed does something in the flight between frames 7000
+# and 8000 that the other recorded runs do not (19 functions not called in them). Run 8000
+# frames. Nobody steers here; the steered play this file was meant to grow into is not written yet.
+# From power-on to the first level, with no memory card (format: src/runtime/pad_hw.c).
+# Frame numbers are video frames since boot. Found with --strings, which logs the text
+# on screen.
+
+1500 A              # language screen: confirm English
+1510
+1800 DOWN           # "No Memory Card inserted in Slot A": move from Retry ...
+1810
+1830 A              # ... to "Continue without saving". The trailer video follows (skipped),
+1840                # then the title screen loads (fix.lvl, menumap).
+3000 START          # title screen, "Press START". It needs a long press.
+3060
+3300 A              # "New" (the other entry is "Load")
+3330
+3600 RIGHT          # the memory card question again: Retry -> Continue without saving
+3620
+3660 A              # the intro video (skipped), then the first level loads (intro_10)
+3690
+
+# From frame 4400: seeded random play (tools/oracle/make_inputs.py, seed 2147483648).
+4400 Y stick -90 -90
+4408 Z stick -90 -90
+4453 Z stick 127 0
+4476 stick 0 127
+4521 stick 0 -128
+4558 Z stick -128 0
+4573 stick -128 0
+4607 Z stick 90 -90
+4645 Y Z stick -90 90
+4674 stick -90 90
+4719 X stick 0 127
+4740 B X stick -90 -90
+4762 R stick -90 90
+4779 R stick -128 0
+4813 Y stick -90 -90
+4849 stick -90 -90
+4892 stick -90 -90
+4914 R
+4943 L R stick 0 127
+4969 stick 0 -128
+4994 A Y Z stick 90 -90
+5022 stick -90 -90
+5059 stick -90 -90
+5084 B R stick -128 0
+5099 R stick 90 90
+5107
+5141 L
+5165 stick 0 127
+5207 stick 0 127
+5230 X stick -90 90
+5261 X stick 0 127
+5278 X Y stick 0 127
+5298 X stick 0 127
+5331 Y stick 0 -128
+5356 L Y stick 90 -90
+5366 Y stick 90 -90
+5390 L X Y stick 127 0
+5425 A L Z stick -90 -90
+5465 R Z
+5482 B Z stick -90 -90
+5515 B stick 0 -128
+5539 B stick 0 -128
+5555 A B stick 0 -128
+5581 L Z stick 127 0
+5601 Z stick 127 0
+5619 stick 127 0
+5635 X Y stick 127 0
+5666 Z stick 127 0
+5695 X stick 127 0
+5717 B L X stick 127 0
+5738 stick 127 0
+5775 R Y
+5814 B R
+5841 stick 0 127
+5879 stick 0 127
+5912 stick -128 0
+5930
+5973 L stick 127 0
+6000 stick 90 -90
+6043 stick 90 -90
+6063 stick 90 -90
+6104 R stick 90 -90
+6133 R stick 0 -128
+6156 X stick -128 0
+6186 B Z stick -128 0
+6195 L R Z
+6222 L R Z stick -90 90
+6239 R X stick -90 90
+6266 stick -90 -90
+6289 stick 90 90
+6302 stick -128 0
+6315 stick -90 -90
+6340 Z stick 0 127
+6358 stick -90 -90
+6390 stick 0 -128
+6434
+6463 X stick 0 -128
+6491 stick 0 -128
+6517 A Y stick 0 -128
+6553 A stick 0 -128
+6576 R stick 0 -128
+6603 stick -90 -90
+6614 B stick 127 0
+6652 stick 0 -128
+6668
+6681 L stick -90 90
+6689 stick 127 0
+6702 stick 127 0
+6721 B stick -90 -90
+6748 A stick -90 -90
+6764 stick -90 -90
+6772 A B stick -90 -90
+6803 B L R stick 0 -128
+6828 L
+6855 L
+6882 Z stick -90 90
+6890 Y Z stick -128 0
+6934 Z stick 90 90
+6949 Y Z stick 90 90
+6974 Y stick 90 90
+7001 A stick 90 90
+7032 stick 90 90
+7055 stick 90 90
+7097 stick 0 127
+7129 stick 90 90
+7174 A Z stick 90 90
+7197 stick 0 127
+7217 stick 127 0
+7230 L Y
+7270 L R
+7313 L R
+7355 L R X stick -90 90
+7372 L stick -90 90
+7384 L Z stick -128 0
+7422 Z stick 0 127
+7430
+7465 stick 0 -128
+7485 A stick 0 -128
+7524 A Y stick 0 -128
+7549 R stick 0 -128
+7564 R stick 0 -128
+7579 R stick 0 -128
+7619 R Z
+7641 L R
+7661 L R
+7690 L
+7712 L
+7734 L Z stick 90 -90
+7758 L Z stick -90 -90
+7788 Y Z stick -90 -90
+7803 Y Z
+7831 Z stick 90 90
+7871 stick 0 -128
+7887 stick 90 90
+7895 Y stick 90 90
+7921 stick 127 0
+7932 A Z stick 127 0
+7959 A
+7976 Z

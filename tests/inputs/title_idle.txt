@@ -1,0 +1,14 @@
+# The title screen left alone: English, continue without a memory card, then no input.
+# The title screen flies a camera through several scenes. Around frames 7,900-8,000,
+# after about 6,000 frames with nothing pressed, five functions run that no other run
+# calls: probably the attract video starting (videos are skipped in this build); the
+# pictures at frames 7,000 and 9,000 both show the title screen. Run 9,000 frames.
+# Frame numbers are video frames since power-on (format: src/runtime/pad_hw.c).
+# Made by hand: the opening of new_game.txt without the START press.
+
+1500 A              # language screen: confirm English
+1510
+1800 DOWN           # no-card prompt: move from Retry ...
+1810
+1830 A              # ... to "Continue without saving"; the title screen follows
+1840

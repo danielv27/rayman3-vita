@@ -4,3 +4,6 @@
 tests/inputs/first_level_random.txt 9000   # power-on, menus, new game, random play in the first level
 tests/inputs/second_map_random.txt 20000   # the same opening, other random play, on into the second map (intro_15)
 tests/inputs/pause_menu_random.txt 20000   # random play that also presses START and the direction pad: the pause menu
+tests/inputs/progress_levels_1.txt 8000    # another random seed in the first map; reaches the second map sooner
+tests/inputs/front_end_french.txt 7000     # the front end in French, the Load entry, random presses in the title menu
+tests/inputs/title_idle.txt 9000           # the title screen left alone until the attract sequence starts
