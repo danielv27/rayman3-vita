@@ -55,9 +55,9 @@ recompiled original. This is the routine.
 which each of those functions is replaced by its recompiled original run in one piece
 (`build/rayman3 --atomic-natives`): the same functions, uninterruptible in both, taking
 their time from the caller's slice in both. Since 2026-12-15 the two keep the same
-clock: **with 899 functions both runs reach frame 8000 after the same number of
-instructions, and 118 bytes of memory differ** (and at frame 19000 of the second-map
-run, `--input tests/inputs/second_map_random.txt --frame 19000`: the same count, 208
+clock: **with 1,133 functions both runs reach frame 8000 after the same number of
+instructions, and 133 bytes of memory differ** (and at frame 19000 of the second-map
+run, `--input tests/inputs/second_map_random.txt --frame 19000`: the same count, 236
 bytes). The tool walks the game's threads and says which differing areas are dead
 stack or a waiting thread's saved scratch registers; 20 bytes are neither, in both
 runs, and are the ones listed below. What may differ, and nothing else:
@@ -208,7 +208,9 @@ For a subagent given a list of functions (`build/batch.txt` in its working copy)
   and the number of calls it reports then equals the batch list's. A range that has
   no call of a function says "never called in this run" for it: that is the range, not
   a fault. The path lengths in a result line include the time of the functions called,
-  and two paths of one length cannot be told apart by them. Write the output to a
+  and two paths of one length cannot be told apart by them. With several runs the line
+  is that of the run with the most calls; `--input` shows another run's, and prints
+  FAIL for a function that run never calls, which is no fault. Write the output to a
   file in the scratch folder the brief names, and read all of it.
 - A function that is never called in the run, or shows nothing (try other frame ranges
   with `--from-frame`/`--to-frame`), or still fails after three real attempts, is taken
@@ -232,7 +234,7 @@ and are called somewhere in a recorded run, most-called first, with the run that
 each most and the first and last frame of it with a call. The calls are counted over
 each whole run (`build/rayman3 --count-calls`): 4,938 of the 9,712 functions are called
 in the three runs of 2026-12-16, and with 775 native, 807 functions of up to 120
-instructions qualify (2,402 with `--any-callee`, which also lists functions that call
+instructions qualified (714 with 899 native) (2,402 with `--any-callee`, which also lists functions that call
 ones not native yet).
 
 Functions that call others come after the ones they call, for now. That order is a

@@ -178,6 +178,32 @@ tree helpers, a record compactor, a number-in-a-range routine.
   (20, the same in both runs) are the ones to look at.
 - A reviewer's note on the order of two reads in one function was applied.
 
+## Round 8 (2026-12-16)
+
+Eight writers with 30 functions each, on Fable this once at Daniel's request (usage
+that was about to expire; reviews on Fable and Opus): 240 listed, 234 merged, 1,133 of
+8,308. Longer functions than before (up to 84 instructions), more float work.
+
+- **Left out by the writers (5):** functions whose calls in the runs do nothing
+  (80040B70, 8007C5A4, 80132104, 80135510, 801552D8).
+- **Held back at the merge (1):** 80190428 passes its test on every call and two
+  readings, but with it installed the whole-run comparison shows one byte more
+  (805D6CBD). The function does not write there; probably a padding byte copied from a
+  stack frame it does not make. Not shown, so not listed.
+- **Float registers:** after round 7's finding, writers leave every float register a
+  function touches as the original leaves it, and reviewers check it register by
+  register. The whole-run comparison shows nothing new from this round's 30 float
+  functions.
+- **Reviews:** no behaviour fault in 234 functions. Applied: a float register load
+  that would have quieted a signalling NaN, one return register, comment wording.
+  Some "functions" of 80134958's switch are case blocks reached by a jump; their
+  comments still describe them as functions called through a pointer.
+- **Reports go to files:** writers and reviewers write their full reports to the
+  scratch folder and send the main session a few lines.
+- Two more agents tried to steer the game by script from screenshots. They were
+  stopped early for the usage limit; what they had (46 functions newly reached) is on
+  the branches `play-1` and `play-2`, not merged.
+
 ## The test inside a run (2026-12-15)
 
 Round 2 ran three times slower than round 1: five writers testing at once kept the Mac
