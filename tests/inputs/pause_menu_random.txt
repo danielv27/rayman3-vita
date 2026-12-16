@@ -1,0 +1,625 @@
+# From power-on to the first level, with no memory card (format: src/runtime/pad_hw.c).
+# Frame numbers are video frames since boot. Found with --strings, which logs the text
+# on screen.
+
+1500 A              # language screen: confirm English
+1510
+1800 DOWN           # "No Memory Card inserted in Slot A": move from Retry ...
+1810
+1830 A              # ... to "Continue without saving". The trailer video follows (skipped),
+1840                # then the title screen loads (fix.lvl, menumap).
+3000 START          # title screen, "Press START". It needs a long press.
+3060
+3300 A              # "New" (the other entry is "Load")
+3330
+3600 RIGHT          # the memory card question again: Retry -> Continue without saving
+3620
+3660 A              # the intro video (skipped), then the first level loads (intro_10)
+3690
+
+# From frame 4400: seeded random play with menus (tools/oracle/make_inputs.py, seed 2147483648).
+4400 RIGHT
+4413 DOWN stick 0 127
+4450 stick -128 0
+4478 B R START stick -128 0
+4489 B stick 90 -90 cstick 127 0
+4497 B stick -90 -90
+4522 B Y DOWN stick -90 -90
+4546 L X RIGHT stick -90 90
+4562 X RIGHT stick -90 90
+4575 stick 0 -128
+4587 R stick -90 -90 cstick -128 0
+4613 R stick 127 0
+4643 B R stick 127 0
+4659 R stick 127 0
+4691 stick 0 127
+4733 A cstick 0 127
+4750 A stick -128 0
+4770 stick -128 0
+4788 stick -90 -90 cstick 127 0
+4813 A L LEFT stick -90 -90
+4830 A R stick -90 -90
+4838 A B R DOWN stick -90 -90 cstick 0 -128
+4854 A B R stick -128 0
+4869 A B R RIGHT stick 90 -90
+4903 Y DOWN stick 90 -90
+4944 Y stick 90 -90
+4985 Y
+5019 A DOWN cstick 0 -128
+5053 A cstick 0 -128
+5062 X cstick 127 0
+5102 stick -128 0
+5123 stick -128 0
+5143 RIGHT stick -128 0
+5152 UP stick -90 90 cstick 0 -128
+5169 L stick 0 -128
+5206 X stick -90 90 cstick -128 0
+5220 X stick 0 127
+5244 X stick 0 -128
+5263 L X stick -90 90
+5296 A DOWN
+5329 A B stick -128 0 cstick 0 -128
+5341 B stick 0 127
+5374 R stick -90 90
+5408 Y stick -90 90
+5431 Y stick 0 -128
+5442 stick 127 0
+5468 stick 127 0
+5493 L R stick 127 0
+5507 A stick 90 90
+5519 LEFT stick 90 90
+5538 stick -90 90 cstick 0 127
+5559 stick -90 90
+5587 stick -90 90
+5628 B DOWN stick -90 90 cstick 0 -128
+5654 Z stick -90 90
+5683 Z stick 0 -128
+5720 L Z START stick -90 90
+5750 L Z stick -90 90
+5767 START stick 127 0 cstick -128 0
+5786 B stick 127 0
+5826 stick 127 0
+5855 X stick 0 -128
+5878 DOWN stick 0 -128
+5903 X stick 0 127 cstick 0 -128
+5940 X
+5958 R RIGHT
+5973 R stick 0 127
+5990 LEFT stick 90 -90
+6034 RIGHT stick -90 90
+6047 Y stick 0 127
+6079 stick 90 -90 cstick 0 127
+6115 DOWN stick 90 -90
+6135 RIGHT stick 90 -90
+6164 stick -90 90 cstick 0 127
+6181 DOWN stick 0 127
+6197 L stick 90 -90
+6213 A stick -90 90
+6257 A stick -90 90
+6298 A X stick 90 -90
+6310 X stick -90 -90
+6341 RIGHT stick -90 -90 cstick -128 0
+6368 A R START stick 127 0
+6407 A R Z DOWN stick -90 -90
+6430 A R stick 0 127
+6464 A stick -128 0
+6479 A stick -128 0 cstick 127 0
+6487 A DOWN stick 90 90
+6497 X Y LEFT stick 90 -90
+6538 X stick 90 -90
+6562 L stick -128 0
+6601 Y stick -128 0
+6612 Y stick 0 127
+6651 A L stick -90 -90 cstick 0 -128
+6692 DOWN stick -90 -90
+6707 stick -128 0
+6736 stick 127 0 cstick -128 0
+6769 LEFT stick -90 -90
+6794
+6817 B cstick 0 -128
+6840 B X stick -128 0
+6872 B stick -128 0 cstick 127 0
+6910 stick 90 90
+6945 A DOWN stick -90 -90
+6974 A stick -90 -90
+6999 A L Z stick -90 -90
+7018 A L Z stick 90 -90
+7043 A L Y stick -90 -90 cstick -128 0
+7068 B stick -128 0
+7097 stick 0 -128
+7141 UP stick 90 -90
+7155 Z stick 90 -90
+7188 stick 90 90 cstick 0 127
+7206 stick 90 -90
+7230 stick 90 -90
+7263 Y stick 0 127
+7280 Y stick 0 127
+7295 stick 0 127 cstick 127 0
+7322 stick 0 127 cstick 0 127
+7347 R UP stick 90 90
+7356 L R X stick 90 90
+7389 R X cstick -128 0
+7411 X stick -90 90
+7432 X stick -90 90 cstick 127 0
+7465 Z
+7504 B Z START stick 127 0
+7515 B Z stick -90 90
+7549 Y Z UP stick -90 90
+7566 Y Z stick -90 90
+7588 Y stick 127 0
+7630 stick 90 -90
+7673 A stick 90 -90
+7705 A B stick -90 -90
+7713 A B stick -90 -90 cstick 0 127
+7728 A stick -90 90 cstick 0 127
+7763 LEFT stick 90 -90
+7776 stick -90 -90
+7801 stick 0 127
+7846 Y Z stick 0 -128
+7863 R Y stick -90 90
+7905 B R stick -90 90 cstick 0 -128
+7919 R stick -90 90 cstick 0 -128
+7936 X stick -90 90
+7951 X START RIGHT stick -128 0 cstick 127 0
+7988 UP stick 0 -128
+8003 Y stick 0 -128 cstick 0 -128
+8030 Y stick 90 90
+8044 LEFT stick 90 90
+8055 stick 90 -90
+8063 A stick 0 -128
+8102 stick -90 90
+8115 R UP stick -128 0
+8144 stick 0 127
+8163 UP stick 0 127
+8193  cstick 127 0
+8210 B
+8224 X stick 127 0
+8261 stick 127 0 cstick 0 127
+8293 stick -128 0 cstick 0 127
+8333 A stick -128 0 cstick -128 0
+8354 A stick -128 0 cstick 0 127
+8378 stick -90 90
+8418 stick 90 -90
+8442 stick 90 -90
+8472 A R stick 90 -90 cstick 0 127
+8499 R X Y stick 127 0
+8511 X Y stick 127 0 cstick 127 0
+8527 stick 127 0
+8572 stick 127 0
+8581 R stick 127 0
+8603 R Z stick -90 90
+8637 R stick 127 0
+8646 A Z stick -128 0
+8656 stick 127 0
+8688 L R X stick 127 0 cstick 127 0
+8709 L R DOWN stick -90 -90
+8746 L stick 0 -128
+8787 stick -90 -90
+8805 DOWN stick -90 -90
+8814 R X stick 90 -90
+8826 R X stick 127 0 cstick -128 0
+8871 R stick 90 -90
+8914 R UP stick 90 -90
+8957 R START
+8968 R stick 0 127
+9003 RIGHT stick 0 127
+9019 START stick 90 90
+9052 B stick 90 90
+9068 L stick 90 90
+9098 stick 127 0 cstick 0 127
+9112 stick 0 127
+9122 A
+9148
+9188 R
+9233
+9244 stick 0 127
+9278 RIGHT stick 127 0
+9306 X UP stick 127 0
+9331 Z stick -90 90
+9374 L Z stick 90 -90
+9411 L R stick 90 90
+9443 LEFT stick 90 -90
+9488 stick 90 90
+9532 UP stick -90 -90
+9573 Z stick -90 -90
+9598 Z UP cstick 127 0
+9607 Y Z
+9628 B Y
+9657 Y
+9679 X Y Z UP stick 0 127
+9718 A Y stick 90 -90
+9744 L stick 0 127 cstick 127 0
+9782 L stick -128 0
+9819 START
+9850
+9870 Z stick -128 0 cstick -128 0
+9902 R Z DOWN stick -128 0
+9923 L R Z stick -128 0
+9950 Z
+9970 Z UP stick 127 0
+9997 LEFT stick 90 90 cstick -128 0
+10029 R stick 0 -128
+10040 stick -90 90
+10084 X Z stick -90 -90
+10115 A L UP stick -90 -90 cstick 0 127
+10125 stick -128 0 cstick 127 0
+10157 A Z stick 90 90
+10173 A stick -90 90
+10206 stick -90 90
+10231 LEFT stick -90 90
+10263 X stick -90 -90
+10271 Z RIGHT stick 0 127
+10305 Z DOWN
+10339 Z stick 127 0
+10363 B stick -90 90 cstick 0 127
+10378 B stick -90 90
+10386 B stick 90 90
+10398 RIGHT
+10415 DOWN stick 90 -90
+10431 X START stick 0 -128
+10448 B X START stick 0 -128
+10475 B stick 90 -90
+10485 B stick 90 -90
+10508 B Y stick 90 -90
+10528 B stick 127 0
+10563 B LEFT stick -90 90
+10573 B stick -90 90
+10615 B stick -90 -90 cstick 0 127
+10654 stick 0 -128
+10678 UP stick 0 -128 cstick -128 0
+10705 RIGHT stick 0 -128
+10749 DOWN stick 0 -128
+10774 stick -90 90
+10793 X Y
+10814 X Y UP
+10849 stick 0 -128
+10886 stick 0 -128
+10929 START stick 90 -90
+10958 stick 0 -128 cstick 0 127
+10968 Z LEFT stick -90 90
+10990 B START stick 90 90
+11024 B X RIGHT stick 0 -128
+11050 X START
+11065 Y stick -90 -90
+11079 Y stick 90 90
+11090 R Y stick 90 90
+11129 R Y stick 90 90
+11140 A UP cstick 0 -128
+11174
+11204 B R UP stick 90 90
+11228 B R stick -90 -90
+11256 stick -90 -90
+11285 Y START stick 0 -128
+11305 X Y stick 90 -90
+11348 X Y UP stick 90 -90
+11367 L stick 90 -90
+11379 L Y stick 90 -90 cstick 0 127
+11418 L Y START stick 90 -90
+11462 A Y DOWN stick 90 90
+11489 A stick 0 127
+11505 A B stick 0 127
+11542 A Z stick -90 90
+11570 A Z stick -90 90
+11610 L Y Z stick -90 90
+11619 A L Y stick 90 90
+11653 A RIGHT stick 90 90 cstick -128 0
+11664 L stick 90 90
+11707 L Z START stick 90 90
+11727 L UP stick 127 0 cstick 0 127
+11740 A LEFT stick 127 0
+11755 A stick 90 -90 cstick 0 127
+11777 A Z stick 0 -128
+11789 A X UP stick 0 -128 cstick -128 0
+11798 A stick 127 0 cstick 0 -128
+11819 stick -128 0
+11844 A R RIGHT
+11865 A Y cstick 127 0
+11905 X stick 90 -90
+11949 A L stick 0 127
+11989 L DOWN stick -128 0
+12030 L
+12040 L Y UP stick 0 -128
+12059 stick -128 0
+12068 stick 0 -128
+12083 DOWN stick 90 90
+12103 stick 0 -128
+12144 stick 0 -128
+12163 R stick 127 0
+12198 R RIGHT stick 127 0
+12236 Y LEFT stick 127 0 cstick 0 -128
+12244 RIGHT stick -128 0
+12252 START stick -128 0
+12278 stick -90 -90
+12320 stick -90 -90
+12355
+12364
+12387 stick 0 127
+12412 stick 0 127
+12441 R stick -90 -90 cstick 0 127
+12486 R stick 127 0 cstick 127 0
+12502 R stick -128 0
+12535 RIGHT stick 90 -90
+12552 B stick 90 90
+12576 B X stick 90 90 cstick 0 127
+12607 R stick 90 90
+12616 R Y stick 90 90
+12654 R Y LEFT
+12671 Y stick -90 90
+12680 stick -90 90
+12721 A stick 90 90 cstick -128 0
+12733 LEFT stick 90 90
+12759 DOWN stick 127 0
+12802 B stick -90 90
+12840 B L stick 0 127
+12871 B LEFT stick 90 90
+12903 stick 90 90
+12942 Z RIGHT stick 90 90 cstick 0 -128
+12950 Z stick 0 127
+12979 A Z stick -128 0
+12990 RIGHT stick 90 -90 cstick -128 0
+13029 Z RIGHT stick 90 -90
+13046 stick 90 -90
+13088 stick 90 90
+13098 stick 90 90
+13119 stick 90 90
+13159 Z stick 90 90
+13199 A RIGHT stick -90 -90
+13209 A stick -90 -90
+13227 A stick 0 127
+13254 R Y UP stick 0 127
+13298 R Y stick 0 127
+13336 Y stick 127 0 cstick 0 127
+13351 R Y LEFT stick 0 -128
+13367 R X Y stick -90 -90 cstick 0 -128
+13388 R UP stick -90 -90
+13425 L R X Z stick -90 -90 cstick 0 -128
+13466 L Z stick 127 0
+13487 Z START stick 127 0 cstick -128 0
+13501 stick 90 -90
+13536 START stick 90 -90
+13549 RIGHT stick 0 -128
+13567 R stick 0 -128
+13611 R Z stick 90 -90 cstick 0 -128
+13631 A X Z stick 127 0
+13642 X Y Z stick -90 -90 cstick -128 0
+13680 X
+13701 X
+13718 X Y UP cstick 0 -128
+13746 X stick -90 -90 cstick 0 -128
+13781 X stick 0 127
+13824 START RIGHT stick -90 90
+13862 stick 90 -90
+13900 B stick 90 -90
+13945 B L X Y stick 90 -90 cstick -128 0
+13986 B X stick 90 90 cstick 127 0
+14018 B R X stick -128 0
+14047 A X
+14058 A UP stick 0 -128
+14074 stick -90 90
+14082 stick -90 90
+14115 B
+14146 stick 0 127
+14159 X Y stick 0 127
+14176 Y START LEFT stick 0 127 cstick 0 127
+14184 A stick 127 0 cstick -128 0
+14212 L stick 127 0
+14253 B L START stick 0 127
+14295 B RIGHT stick 0 -128
+14330 RIGHT stick 0 -128
+14359 Z stick 0 -128
+14375 Z stick -90 90
+14391 B Z RIGHT stick -90 90
+14428 stick -90 90
+14456 DOWN stick -90 90
+14468 X stick 90 -90
+14505 stick 90 -90
+14535 stick 90 -90
+14578 stick -128 0
+14591 stick -128 0
+14599
+14608 A stick -90 90
+14634 A stick -90 90
+14644 A L Y START DOWN
+14660 A B L Y stick 0 127
+14670 A B L START stick 0 127
+14696 A L Z LEFT stick 90 -90
+14717 A stick 127 0
+14758 A B LEFT cstick -128 0
+14789 B Z RIGHT stick 127 0
+14803 stick 0 127
+14832 A B LEFT stick 127 0
+14867 B RIGHT stick 0 -128 cstick -128 0
+14875 stick 90 -90
+14894 L stick 90 -90
+14917 stick 90 -90 cstick -128 0
+14958 Z LEFT stick 90 -90
+14973 Z START stick -90 -90
+15017 Z UP stick -90 -90
+15050 X
+15080 X
+15107 X LEFT
+15124 X stick -90 90
+15136 X
+15168 X
+15207
+15217 X DOWN stick 90 90
+15249 L X START stick 0 127 cstick -128 0
+15264 stick -128 0 cstick -128 0
+15276 R stick 127 0
+15303 A R stick 127 0
+15318 A Z stick -90 -90
+15353 Z stick -90 -90
+15381
+15392 stick 0 -128
+15436 X UP stick -90 -90
+15448 stick -128 0
+15488 Y stick 0 -128
+15509 START
+15521 RIGHT stick 0 127
+15531 stick 127 0
+15575 stick -128 0
+15610 X LEFT stick 0 -128 cstick 127 0
+15643 L stick 0 -128
+15651 L Y DOWN stick 0 -128
+15666 L Y stick 0 -128 cstick 0 127
+15704 A L
+15732 A stick -90 -90
+15773 START stick 90 90
+15809 Z stick 0 127
+15841
+15875  cstick -128 0
+15910
+15918 UP stick -90 90
+15954 RIGHT stick 127 0
+15979 Y stick -90 90 cstick -128 0
+15994 Y stick -90 90
+16005 B Z stick 90 90
+16046 B
+16064 B stick 90 90
+16096 B stick -90 90
+16140 R stick -90 90
+16162 B R UP stick -90 90
+16174 LEFT stick -90 90
+16198 B stick 0 127 cstick -128 0
+16217 B RIGHT stick 0 127
+16260 Z stick -128 0 cstick 0 127
+16304 stick -128 0 cstick 0 -128
+16319 stick 127 0 cstick 127 0
+16336 stick 90 90
+16350 X START stick 90 -90
+16370 START
+16394 X START stick -128 0
+16434 X stick 0 -128
+16471 L X stick 127 0
+16508 L RIGHT stick 0 127
+16532 stick 90 -90
+16545 START stick 90 -90
+16568 Z LEFT stick 90 90
+16611 stick 90 -90
+16628 stick 127 0 cstick -128 0
+16640 A stick 0 127
+16649 R stick 90 -90
+16691 R START LEFT stick 0 127
+16728 A B stick 0 127
+16753 A B R LEFT stick 0 127
+16790 B stick 0 -128
+16820 B DOWN stick -128 0
+16842 stick -90 -90
+16873 stick -128 0 cstick -128 0
+16902 A UP stick -128 0
+16911 A stick -128 0
+16934 L stick -90 -90 cstick 127 0
+16966 A L stick -90 -90
+17004 L stick 0 -128
+17043 X stick 0 -128
+17083 X Y stick 0 -128
+17110 Y
+17146 RIGHT stick -90 -90
+17161
+17172 UP
+17211 R
+17224 R DOWN
+17262 UP stick 90 -90
+17284 UP stick -128 0
+17327 A Y stick 127 0
+17357 stick -128 0
+17376 X stick -128 0
+17420 RIGHT stick -128 0
+17446 stick 0 127
+17456 A stick -128 0 cstick 0 -128
+17480 A
+17497 R stick -90 90
+17508 stick 0 -128
+17549 stick 0 -128 cstick 0 -128
+17579 B stick 127 0 cstick 0 127
+17617 B X stick 127 0
+17635 B X stick 0 127
+17650 R LEFT stick -90 90
+17658 LEFT
+17684 B X stick -128 0
+17727 X Z stick -128 0
+17763 X stick -128 0 cstick 127 0
+17785 stick -128 0
+17812 stick -128 0
+17832 X stick -128 0 cstick 0 -128
+17863 stick 0 -128
+17897
+17909 stick 0 127
+17941 Y UP stick 90 90
+17954 Y stick -128 0
+17986 B stick -128 0 cstick 0 -128
+17994 stick -128 0
+18030 Y LEFT stick 90 -90 cstick 0 -128
+18063 Y stick 90 90
+18076 X stick -90 -90 cstick 127 0
+18096 B X stick -90 90 cstick 0 127
+18121 stick -90 90
+18144 stick -90 90
+18176 stick -90 90 cstick 127 0
+18188 stick -90 90
+18212 X stick -90 90
+18252 stick 90 -90
+18269 B START stick 0 127
+18296 B LEFT stick 90 90
+18325 A B stick -128 0 cstick 127 0
+18346 B Y stick -90 -90 cstick 127 0
+18378 B START stick -90 -90
+18417 stick 0 -128 cstick 127 0
+18454 RIGHT stick 90 -90
+18477 stick 90 -90
+18514 RIGHT stick 90 -90
+18531 R stick 90 -90
+18548 Y UP stick 90 -90
+18589 Y START stick 127 0
+18622 stick 127 0
+18654 L START stick 127 0
+18695 L X UP stick 90 90
+18732 X
+18754 R DOWN
+18784 B START DOWN stick 90 90
+18820 A R Z
+18841 A R stick -90 -90
+18864 Y
+18898 stick -128 0
+18932 LEFT stick 0 -128 cstick 0 -128
+18955 stick 0 -128
+18974 stick 0 -128
+18985 B stick 0 -128 cstick -128 0
+18993 B LEFT stick 0 -128
+19003 stick -90 90
+19030 stick -90 90
+19050 DOWN stick -90 90
+19070 LEFT stick -128 0
+19087 stick 127 0
+19118 L Z stick -90 90
+19143 stick -90 90
+19170 Z stick 127 0
+19205 Z LEFT stick -90 -90
+19246 stick 90 -90 cstick -128 0
+19265 A stick 127 0
+19304 A
+19346 RIGHT
+19370 stick -128 0 cstick 127 0
+19409 R stick 127 0
+19430 R stick 90 -90
+19470 A stick 90 -90 cstick 127 0
+19502 START cstick -128 0
+19544 Z
+19564 stick -128 0 cstick 0 127
+19600 L UP stick -128 0
+19615 DOWN stick -90 -90
+19632 A stick -90 -90
+19663 B X stick 90 -90
+19671 X
+19696 stick 127 0
+19709 RIGHT stick 0 127
+19743 B START RIGHT stick 127 0
+19788 B RIGHT
+19817 stick 90 -90
+19827 X LEFT stick 90 -90
+19845 X stick 90 -90
+19866 A stick 0 127
+19893 X LEFT stick 0 127 cstick 0 -128
+19936 LEFT stick 0 -128
+19956 stick 127 0 cstick 0 127
+19986 A Y DOWN stick 0 -128

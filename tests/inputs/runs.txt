@@ -1,0 +1,6 @@
+# The recorded runs that native functions are tested in (tools/difftest.py), and that
+# tools/native_candidates.py counts calls in: an input script and how many video frames
+# of it to run. A function needs calls in at least one of them to be testable.
+tests/inputs/first_level_random.txt 9000   # power-on, menus, new game, random play in the first level
+tests/inputs/second_map_random.txt 20000   # the same opening, other random play, on into the second map (intro_15)
+tests/inputs/pause_menu_random.txt 20000   # random play that also presses START and the direction pad: the pause menu

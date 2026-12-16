@@ -32,7 +32,7 @@ write careful C can take some.
    addresses you are taking, so two people do not write the same ones.
 3. Write them in new files under `src/native/`, add their lines to
    `src/native/natives.def`, and test: `python3 tools/difftest.py Name1 Name2 ...`
-   (about a minute for any number).
+   (a minute or two for any number).
 4. In the pull request, paste the test's result lines, and for every function with more
    than one path say which paths the test took and which rest on your reading
    (`docs/NATIVE.md`, "Writing a batch", lists what a report needs). The tests cannot
@@ -50,8 +50,10 @@ source of the knowledge, is worth as much as code.
 ## Other ways to help
 
 - **Recorded play.** A function can only be tested on calls a recorded run makes of it,
-  and the runs so far cover the start of the game and the first level
-  (`docs/ROADMAP.md`). Input recordings of other parts of the game unlock more.
+  and the runs so far cover the start of the game, its first two maps and the pause
+  menu, played at random. Input recordings of the rest of the game unlock more:
+  `build/rayman3 --window --record FILE` writes one as you play (`docs/NATIVE.md`,
+  "Recorded runs"). An input recording holds button presses only, no game data.
 - **The Vita renderer and the platform layer** (`docs/M1-TASKS.md`, `docs/RENDERER.md`).
 - **Building on Linux or Windows**: the project builds on macOS only today.
 

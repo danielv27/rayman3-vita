@@ -31,7 +31,10 @@ recompiled original. This is the routine.
    Every `.c` file in `src/native/` is built; run `cmake build` once after adding a
    file. From then on the game runs the native version.
 5. **Test it:** `python3 tools/difftest.py Name` (or no name, for every function; either
-   way one run of the scripted game, about a minute). At sampled calls the game stops,
+   way the game is run once for each recorded run in `tests/inputs/runs.txt`, side by
+   side, about a minute and a half; `--input SCRIPT` uses one run alone and is quicker).
+   A function passes when at least one run compares calls of it and none finds a
+   difference. At sampled calls the game stops,
    runs the original and the native version from the same state and compares them: they
    must agree on the return value, on which bytes of RAM they wrote and with what
    values, on the registers a function must preserve, and on the game time taken. The
@@ -190,11 +193,15 @@ For a subagent given a list of functions (`build/batch.txt` in its working copy)
   they name callers, they say whether those are all callers or the ones seen in the
   scripted run.
 - Test all functions of the batch together and often: `python3 tools/difftest.py
-  --build build/rayman3 Name1 Name2 ...` takes about a minute. (In zsh a variable
+  --build build/rayman3 Name1 Name2 ...` takes a minute or two. (In zsh a variable
   holding several names is one argument: write `${=NAMES}`. On macOS, `sed` does not
   take `\|` in a pattern.) With `--every 1` the test takes the first 400 calls after
   `--from-frame`, so a rare path is found with a larger `--every` over a long range,
-  or several narrow ranges. Write the output to a
+  or several narrow ranges; `--every 1 --samples 100000` compares every call there is,
+  and the number of calls it reports then equals the batch list's. A range that has
+  no call of a function says "never called in this run" for it: that is the range, not
+  a fault. The path lengths in a result line include the time of the functions called,
+  and two paths of one length cannot be told apart by them. Write the output to a
   file in the scratch folder the brief names, and read all of it.
 - A function that is never called in the run, or shows nothing (try other frame ranges
   with `--from-frame`/`--to-frame`), or still fails after three real attempts, is taken
@@ -214,11 +221,12 @@ For a subagent given a list of functions (`build/batch.txt` in its working copy)
 
 `local/venv/bin/python tools/native_candidates.py` lists the game's functions that call
 nothing but native functions, are at most 40 instructions long (`--max-instructions`)
-and are called somewhere in the scripted run, most-called first, with the first and
-last frame that calls each. The calls are counted over the whole run
-(`build/rayman3 --count-calls`): 4,501 of the 9,712 functions are called in it, and
-with 328 native, 1,022 functions of up to 120 instructions qualify (2,682 with
-`--any-callee`, which also lists functions that call ones not native yet).
+and are called somewhere in a recorded run, most-called first, with the run that calls
+each most and the first and last frame of it with a call. The calls are counted over
+each whole run (`build/rayman3 --count-calls`): 4,938 of the 9,712 functions are called
+in the three runs of 2026-12-16, and with 775 native, 807 functions of up to 120
+instructions qualify (2,402 with `--any-callee`, which also lists functions that call
+ones not native yet).
 
 Functions that call others come after the ones they call, for now. That order is a
 choice, not a need: a native function may call recompiled code. What stops native code
@@ -228,8 +236,25 @@ at any block. A function high in the tree would hold them back for a whole frame
 Before that, each of the game's threads needs a stack of its own on the host, so that
 a native function can be left in the middle and come back (planned; `docs/ROADMAP.md`).
 
-A function the scripted run never calls cannot be tested and is not written yet: more
-recorded play is what unlocks it (5,211 functions today).
+A function no recorded run calls cannot be tested and is not written yet: more recorded
+play is what unlocks it (4,774 functions today).
+
+### Recorded runs
+
+`tests/inputs/runs.txt` lists them: an input script and a number of frames each. A new
+one is a script in `tests/inputs/` and a line there; every native function is then
+tested in it too, so adding a run can find a fault in a function merged long ago, and
+all of them must pass before the line is committed. Two ways to make a script:
+
+- **Random play:** `tools/oracle/make_inputs.py OPENING START END SEED [menus]` presses
+  buttons and moves the stick at random after a fixed opening. Nobody steers, and it
+  gets further than one would think: the first map ends by itself and the second
+  (`intro_15`) loads at about frame 9,500, which is where 370 of the 437 functions
+  added on 2026-12-16 came from. With `menus` it also presses START and the direction
+  pad, and wanders through the pause menu (39 more). Random play then stays in the
+  second map: runs of 60,000 frames reached nothing new after frame 20,000.
+- **Played by hand:** `build/rayman3 --window --record FILE` writes what is pressed as
+  a script. This is what reaches the rest of the game.
 
 ## Several at once (decision 0004)
 
@@ -345,8 +370,8 @@ What a native function is not held to, as of 2026-12-15 (each was raised by a re
   the product is exact in double (two singles), the reference's result can be had
   without a fused instruction: a double add, the correction at a halfway point, one
   rounding.
-- **Paths the scripted run never takes.** A function is merged when the calls the run
-  does make all agree and a reviewer has read every other path against the original.
+- **Paths the recorded runs never take.** A function is merged when the calls the runs
+  do make all agree and a reviewer has read every other path against the original.
   A function whose calls in the run do nothing at all (a list that is always empty, a
   value that is always already set) is left out until a run exercises it; four were in
   round 3 (80135554, 8013EE9C, 801637C8, 8008F5E0).

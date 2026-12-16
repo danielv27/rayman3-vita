@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Native-code test: every function in src/native/natives.def must pass its differential
 test against the recompiled original (CLAUDE.md rule 4; tools/difftest.py): one run of
-the scripted game, about two minutes.
+the game for each recorded run in tests/inputs/runs.txt, about two minutes.
 
 Usage: tests/native_functions.py <path to rayman3 binary>   (run from the repo root)
 """

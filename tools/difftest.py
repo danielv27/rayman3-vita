@@ -19,6 +19,11 @@ which the original reaches hardware registers is run once and not compared.
 A function also fails if no captured call made the original write anything or return a
 value, since that would test nothing.
 
+The game is run once for each recorded run listed in tests/inputs/runs.txt (a script
+and a number of frames per line), side by side. A function passes when at least one run
+compares calls of it and no run finds a difference; a run that never calls it says
+nothing about it. With --input one script is used alone.
+
 With --write-progress and every function passing, docs/PROGRESS.md is rewritten.
 
 The result line gives the range of instructions the original ran over the sampled calls
@@ -145,6 +150,46 @@ def write_progress(results):
     (ROOT / "docs" / "PROGRESS.md").write_text("\n".join(lines) + "\n")
 
 
+# What a run says of a function it cannot judge: no reason to fail it if another run can.
+SAYS_NOTHING = ("never called in this run", "every sampled call reaches hardware registers", "the test shows nothing")
+
+
+def recorded_runs():
+    """-> [(input script, frames)] from tests/inputs/runs.txt."""
+    runs = []
+    for line in (ROOT / "tests" / "inputs" / "runs.txt").read_text().splitlines():
+        words = line.split("#")[0].split()
+        if words:
+            runs.append((words[0], int(words[1])))
+    return runs
+
+
+def run_in_game(args, selected, script, frames):
+    """One run of the game with the in-run test. -> ({name: (ok line, row for
+    docs/PROGRESS.md)}, {name: [FAIL line, its indented lines...]}, what went wrong with
+    the run itself or None)."""
+    run = subprocess.run([args.build, "--input", script, "--frames", str(frames),
+                          "--difftest", ",".join(name for _, name, _ in selected) if args.names else "all",
+                          "--difftest-from", str(args.from_frame or 0), "--difftest-every", str(args.every or 211),
+                          "--difftest-samples", str(args.samples or 400)], capture_output=True, text=True, cwd=ROOT)
+    ok, bad, last = {}, {}, None
+    for line in run.stdout.splitlines():
+        match = re.match(r"ok   ([0-9A-F]{8}) (\w+): (\d+) calls, .*?, (\d+)-(\d+) instructions", line)
+        if match:
+            ok[match[2]] = (line, (int(match[1], 16), match[2], int(match[3]), int(match[4]), int(match[5])))
+            last = None
+        elif line.startswith("FAIL "):
+            last = bad.setdefault(line.split()[2], [line])
+        elif line.startswith("    ") and last is not None:
+            last.append(line)
+    missing = [name for _, name, _ in selected if name not in ok and name not in bad]
+    error = None
+    if missing or run.returncode not in (0, 1):
+        error = (f"the run gave no result for: {', '.join(missing[:20]) or 'anything'} (exit status {run.returncode})\n"
+                 + "\n".join((run.stdout + run.stderr).splitlines()[-6:]))
+    return ok, bad, error
+
+
 def test_function(args, address, name, returns):
     """-> (problems, the line to print when there are none, the row for docs/PROGRESS.md)."""
     outcome = sample_and_compare(args, address, name, returns, args.samples, args.every)
@@ -218,8 +263,8 @@ def main():
     parser.add_argument("--every", type=int, help="after the first calls and the rare kinds, every Kth call (default 211; 499 with --slow)")
     parser.add_argument("--slow", action="store_true", help="the older method: state files, a process per call")
     parser.add_argument("--from-frame", type=int, help="first frame to compare in (default 0; 3700 with --slow: the first level starts loading at 3663)")
-    parser.add_argument("--to-frame", type=int, default=9000)
-    parser.add_argument("--input", default="tests/inputs/first_level_random.txt")
+    parser.add_argument("--to-frame", type=int, help="last frame of the run (default: as tests/inputs/runs.txt says; 9000 with --input or --slow)")
+    parser.add_argument("--input", help="one input script, in place of every run in tests/inputs/runs.txt")
     parser.add_argument("--build", default=str(ROOT / "build" / "rayman3"))
     parser.add_argument("--write-progress", action="store_true")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2), help="functions tested at once")
@@ -231,29 +276,41 @@ def main():
         sys.exit(f"not in src/native/natives.def: {', '.join(unknown) or 'any function'}")
     failed, results = 0, []
     if not args.slow:
-        # One run of the game compares every selected function at its sampled calls.
-        run = subprocess.run([args.build, "--input", args.input, "--frames", str(args.to_frame),
-                              "--difftest", ",".join(name for _, name, _ in selected) if args.names else "all",
-                              "--difftest-from", str(args.from_frame or 0), "--difftest-every", str(args.every or 211),
-                              "--difftest-samples", str(args.samples or 400)], capture_output=True, text=True, cwd=ROOT)
-        seen = set()
-        for line in run.stdout.splitlines():
-            ok = re.match(r"ok   ([0-9A-F]{8}) (\w+): (\d+) calls, .*?, (\d+)-(\d+) instructions", line)
-            if ok:
-                results.append((int(ok[1], 16), ok[2], int(ok[3]), int(ok[4]), int(ok[5])))
-                seen.add(ok[2])
-            elif line.startswith("FAIL "):
+        # One run of the game compares every selected function at its sampled calls;
+        # the recorded runs are independent of each other and go side by side.
+        runs = [(args.input, args.to_frame or 9000)] if args.input else [(script, args.to_frame or frames) for script, frames in recorded_runs()]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(runs)) as pool:
+            outcomes = list(pool.map(lambda run: run_in_game(args, selected, *run), runs))
+        passed, problems, silent, broken = {}, {}, {}, []
+        for (script, _), (ok, bad, error) in zip(runs, outcomes):
+            if error:
+                broken.append(f"{script}: {error}")
+            for name, (line, result) in ok.items():
+                if name not in passed or result[2] > passed[name][1][2]:  # keep the run with the most calls compared
+                    passed[name] = (line, result, passed.get(name, (0, 0, 0))[2] + 1)
+                else:
+                    passed[name] = passed[name][:2] + (passed[name][2] + 1,)
+            for name, lines in bad.items():
+                says_nothing = len(lines) == 2 and any(text in lines[1] for text in SAYS_NOTHING)
+                (silent if says_nothing else problems).setdefault(name, []).extend(lines if len(runs) == 1 else [lines[0]] + [f"    {script}:{line[3:]}" for line in lines[1:]])
+        for address, name, _ in selected:
+            if name in problems:
                 failed += 1
-                seen.add(line.split()[2])
-            if ok or line.startswith(("FAIL ", "    ")):
-                print(line)
-        missing = [name for _, name, _ in selected if name not in seen]
-        if missing or run.returncode not in (0, 1):
-            failed += len(missing) or 1
-            print(f"the run gave no result for: {', '.join(missing) or 'anything'} (exit status {run.returncode})")
-            print("\n".join((run.stdout + run.stderr).splitlines()[-6:]))
+                print("\n".join([problems[name][0]] + [line for line in problems[name] if line.startswith("    ")]))
+            elif name in passed:
+                line, result, count = passed[name]
+                print(line + (f"; compared in {count} runs, this one has the most calls" if count > 1 else ""))
+                results.append(result)
+            else:
+                failed += 1
+                lines = silent.get(name) or [f"FAIL {address:08X} {name}", "    no run gave a result"]
+                print("\n".join([lines[0]] + [line for line in lines if line.startswith("    ")]))
+        if broken:
+            failed += 1
+            print("\n".join(broken))
     else:
         args.samples, args.every = args.samples or 40, args.every or 499
+        args.input, args.to_frame = args.input or recorded_runs()[0][0], args.to_frame or 9000
         args.from_frame = 3700 if args.from_frame is None else args.from_frame
         # One function's test is independent of another's: run several at once.
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:

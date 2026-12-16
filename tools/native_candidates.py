@@ -10,8 +10,9 @@ jump or call through a pointer in it, calls (or jumps to) nothing that is not na
 yet, and is not native yet itself. With --any-callee the last condition but one is
 dropped: a native function may call recompiled code (g_call).
 
-The calls are counted in one run of the game (build/rayman3 --count-calls), kept in
-build/ until the build or the script is newer.
+The calls are counted in one run of the game for each recorded run listed in
+tests/inputs/runs.txt (build/rayman3 --count-calls), kept in build/ until the build or
+the script is newer. A function's row is from the run that calls it most.
 
 Usage: local/venv/bin/python tools/native_candidates.py [--max-instructions N] [--any-callee]
                                                          [--build BINARY] [--input SCRIPT] [--frames N]
@@ -32,15 +33,12 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "recomp"))
 sys.path.insert(0, str(ROOT / "tools"))
 from generate import Dol, find_functions  # noqa: E402
-from difftest import NOT_GAME, natives  # noqa: E402
-
-INPUT = "tests/inputs/first_level_random.txt"
+from difftest import NOT_GAME, natives, recorded_runs  # noqa: E402
 
 
-def calls_in_run(build, script=INPUT, frames=9000):
+def calls_in_run(build, script, frames):
     """-> {function address: (calls, first frame, last frame)} over a recorded run."""
-    name = "call-counts.txt" if script == INPUT and frames == 9000 else f"call-counts-{pathlib.Path(script).stem}-{frames}.txt"
-    counts = pathlib.Path(build).parent / name
+    counts = pathlib.Path(build).parent / f"call-counts-{pathlib.Path(script).stem}-{frames}.txt"
     newest = max(pathlib.Path(build).stat().st_mtime, (ROOT / script).stat().st_mtime)
     if not counts.exists() or counts.stat().st_mtime < newest:
         subprocess.run([build, "--no-native", "--input", script, "--frames", str(frames), "--count-calls", str(counts)],
@@ -92,19 +90,25 @@ def main():
     parser.add_argument("--max-instructions", type=int, default=40)
     parser.add_argument("--any-callee", action="store_true", help="also functions that call ones not native yet")
     parser.add_argument("--build", default=str(ROOT / "build" / "rayman3"))
-    parser.add_argument("--input", default=INPUT, help="the recorded run to count calls in (default: the scripted first level)")
-    parser.add_argument("--frames", type=int, default=9000, help="how many video frames of it to run")
+    parser.add_argument("--input", help="one recorded run to count calls in, in place of every run in tests/inputs/runs.txt")
+    parser.add_argument("--frames", type=int, default=9000, help="with --input: how many video frames of it to run")
     args = parser.parse_args()
 
     dol = Dol((ROOT / "local/work/disc/sys/main.dol").read_bytes())
     starts = sorted(find_functions(dol))
     following = dict(zip(starts, starts[1:]))
     done = {address for address, _, _ in natives()}
-    called = calls_in_run(args.build, args.input, args.frames)
+    # A function's row comes from the run that calls it most: that is the run to test it in.
+    runs = [(args.input, args.frames)] if args.input else recorded_runs()
+    called = {}
+    for script, frames in runs:
+        for address, row in calls_in_run(args.build, script, frames).items():
+            if address not in called or row[0] > called[address][0]:
+                called[address] = row + (pathlib.Path(script).stem,)
 
     md = capstone.Cs(capstone.CS_ARCH_PPC, capstone.CS_MODE_32 | capstone.CS_MODE_BIG_ENDIAN)
     rows = []
-    for address, (count, first, last) in called.items():
+    for address, (count, first, last, run) in called.items():
         if address in done or address not in following or any(lo <= address < hi for lo, hi in NOT_GAME):
             continue
         found = describe(md, dol, address, following[address], done)
@@ -113,15 +117,16 @@ def main():
         size, calls, floats, frame, native_calls, pointer_calls = found
         if pointer_calls or (calls and not args.any_callee) or size > args.max_instructions:
             continue
-        rows.append((count, address, size, floats, frame, first, last, native_calls, calls))
+        rows.append((count, address, size, floats, frame, first, last, native_calls, calls, run))
     rows.sort(reverse=True)
     print(f"{len(rows)} candidates: {'calling anything by name' if args.any_callee else 'calling nothing that is not native'}, "
-          f"at most {args.max_instructions} instructions, called in the run ({args.input}, {args.frames} frames)\n")
-    print("| Address | Instructions | Calls in the run | First frame | Last frame | Floats | Stack frame | Calls of native functions | Calls others |")
-    print("|---|---|---|---|---|---|---|---|---|")
-    for count, address, size, floats, frame, first, last, native_calls, calls in rows:
+          f"at most {args.max_instructions} instructions, called in a recorded run "
+          f"({', '.join(f'{pathlib.Path(script).stem} to frame {frames}' for script, frames in runs)})\n")
+    print("| Address | Instructions | Calls in the run | First frame | Last frame | Floats | Stack frame | Calls of native functions | Calls others | Run |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
+    for count, address, size, floats, frame, first, last, native_calls, calls, run in rows:
         print(f"| `{address:08X}` | {size} | {count} | {first} | {last} | {'yes' if floats else ''} | {'yes' if frame else ''} | "
-              f"{native_calls or ''} | {'yes' if calls else ''} |")
+              f"{native_calls or ''} | {'yes' if calls else ''} | {run} |")
 
 
 if __name__ == "__main__":

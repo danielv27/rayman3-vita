@@ -14,7 +14,8 @@ The Vita runs native code only (decision 0002): recompiled code is too slow ther
 ## What M2 needs besides writing functions (noted 2026-12-15)
 
 - **Recorded play that covers the game.** A function is tested on the calls a scripted
-  run makes of it. The first-level run calls 4,501 of the 9,712 functions; the rest
+  run makes of it. The three recorded runs (first two maps and the pause menu, random
+  play; `docs/NATIVE.md`, "Recorded runs") call 4,938 of the 9,712 functions; the rest
   wait for runs through other levels, menus, saves and the ending
   (`tools/native_candidates.py`).
 - **A host stack per game thread.** Today no interrupt is taken while a native function
