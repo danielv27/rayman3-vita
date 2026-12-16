@@ -118,7 +118,7 @@ void Cursor805D8A04_FloatPercentInRange(void) {
         float hundred;
         uint32_t hundred_bits = HUNDRED_BITS;
         memcpy(&hundred, &hundred_bits, sizeof hundred);
-        float product = hundred * value;
+        float product = g_single((double)hundred * value);
         int32_t percent = to_int_toward_zero(product);
         g_charge(8);
         bool inside = false;

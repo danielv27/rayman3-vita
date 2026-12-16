@@ -92,10 +92,10 @@ void AddOffsetByModeB3_80152EFC(void) {
     }
     g_charge(mode == 0 ? 23 : mode == 1 ? 8 : 20);
     if (mode != 2)
-        store_float(out + 0xC, load_float(out + 0xC) + load_float(p + 0xA8));
+        store_float(out + 0xC, g_single((double)load_float(out + 0xC) + load_float(p + 0xA8)));
     if (mode != 1)
         for (uint32_t i = 0; i < 3; i++)
-            store_float(out + 4 * i, load_float(out + 4 * i) + load_float(p + 0x9C + 4 * i));
+            store_float(out + 4 * i, g_single((double)load_float(out + 4 * i) + load_float(p + 0x9C + 4 * i)));
 }
 
 // 801863A0: (v, f1, f2, f3) stores f1, f2, f3 as singles at v + 0, 4, 8, in that order.

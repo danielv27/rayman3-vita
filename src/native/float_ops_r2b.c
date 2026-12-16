@@ -69,7 +69,7 @@ void SetFloat805D7360AndReciprocal(void) {
         return;
     }
     g_charge(24);  // 8 instructions, the divide counted as the reference counts it
-    float reciprocal = (float)(load_single(ONE_CONSTANT) / value);
+    float reciprocal = g_single(load_single(ONE_CONSTANT) / value);
     g_write32(FLOAT_805D7364, store_single_bits((double)reciprocal));
 }
 
@@ -99,7 +99,7 @@ void Vec3_MulComponentsW1(void) {
     uint32_t one = g_read32(ONE_CONSTANT_B);  // loaded before anything is stored, as in the original
     for (uint32_t i = 0; i < 12; i += 4) {
         double x = load_single(a + i), y = load_single(b + i);
-        float product = (float)(x * y);  // exact in double, then rounded once
+        float product = g_single(x * y);  // exact in double, then rounded once
         g_write32(out + i, store_single_bits((double)product));
     }
     g_write32(out + 12, one);

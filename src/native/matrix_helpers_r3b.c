@@ -140,11 +140,11 @@ void Vec4TimesMatrix4x4_80077E84(void) {
     g_charge(57);
     uint32_t out = G_ARG(0), m = G_ARG(1), v = G_ARG(2);
     for (uint32_t i = 0; i < 4; i++) {
-        float a = load_float(m + 0x10 + 4 * i) * load_float(v + 4);
-        float b = load_float(m + 0x30 + 4 * i) * load_float(v + 0xC);
+        float a = g_single((double)load_float(m + 0x10 + 4 * i) * load_float(v + 4));
+        float b = g_single((double)load_float(m + 0x30 + 4 * i) * load_float(v + 0xC));
         a = fmaf(load_float(m + 4 * i), load_float(v + 0), a);
         b = fmaf(load_float(m + 0x20 + 4 * i), load_float(v + 8), b);
-        store_float(out + 4 * i, a + b);
+        store_float(out + 4 * i, g_single((double)a + b));
     }
 }
 

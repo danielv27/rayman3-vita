@@ -127,9 +127,9 @@ void ListFindKind6_SetColour_80036288(void) {
         g_call(GET_S16_805D8410);
         g_charge(21);
         uint32_t id = (uint32_t)(int32_t)(int16_t)g_gpr(3);
-        float r = 255.0f * load_float(temp + 0);
-        float g = 255.0f * load_float(temp + 4);
-        float b = 255.0f * load_float(temp + 8);
+        float r = g_single(255.0 * load_float(temp + 0));
+        float g = g_single(255.0 * load_float(temp + 4));
+        float b = g_single(255.0 * load_float(temp + 8));
         uint32_t ri = fctiwz_bits(r), gi = fctiwz_bits(g), bi = fctiwz_bits(b);
         uint32_t colour = ((gi << 8) & 0xFF00) | (ri & 0xFF) | ((bi << 16) & 0xFF0000);
         g_set_gpr(3, id);

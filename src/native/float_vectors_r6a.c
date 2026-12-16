@@ -67,12 +67,12 @@ void Vec3TimesMatrix4x4Point_800777B0(void) {
     g_charge(50);
     double reread = 0;
     for (uint32_t k = 0; k < 3; k++) {
-        float t = load_float(m + 0x10 + 4 * k) * load_float(v + 4);
+        float t = g_single((double)load_float(m + 0x10 + 4 * k) * load_float(v + 4));
         t = g_fmadds(load_float(m + 4 * k), load_float(v + 0), t);
         t = g_fmadds(load_float(m + 0x20 + 4 * k), load_float(v + 8), t);
         store_float(out + 4 * k, t);
         reread = load_single(out + 4 * k);
-        store_float(out + 4 * k, load_float(out + 4 * k) + load_float(m + 0x30 + 4 * k));
+        store_float(out + 4 * k, g_single((double)load_float(out + 4 * k) + load_float(m + 0x30 + 4 * k)));
     }
     g_set_fpr_single(1, reread);
 }
@@ -84,9 +84,9 @@ void Vec3TimesMatrix4x4Point_800777B0(void) {
 void MidpointOf60And6C_80091A64(void) {
     uint32_t obj = G_ARG(0), out = G_ARG(1);
     for (uint32_t k = 0; k < 3; k++)
-        store_float(out + 4 * k, load_float(obj + 0x60 + 4 * k) + load_float(obj + 0x6C + 4 * k));
+        store_float(out + 4 * k, g_single((double)load_float(obj + 0x60 + 4 * k) + load_float(obj + 0x6C + 4 * k)));
     for (uint32_t k = 0; k < 3; k++)
-        store_float(out + 4 * k, load_float(out + 4 * k) * 0.5f);
+        store_float(out + 4 * k, g_single((double)load_float(out + 4 * k) * 0.5));
     g_set_fpr_single(1, 0.5);
     g_charge(23);
 }
@@ -102,9 +102,9 @@ void MidpointOf60And6C_80091A64(void) {
 void PlaneHeight_800929D8(void) {
     uint32_t p = G_ARG(0), q = G_ARG(1);
     float f1 = (float)g_fpr(1), f2 = (float)g_fpr(2), f3 = (float)g_fpr(3);
-    float dz = f3 - load_float(p + 4);
-    float dx = f2 - load_float(p + 0);
-    float t = load_float(q + 4) * dz;
+    float dz = g_single((double)f3 - load_float(p + 4));
+    float dx = g_single((double)f2 - load_float(p + 0));
+    float t = g_single((double)load_float(q + 4) * dz);
     t = g_fmadds(load_float(q + 0), dx, t);
     g_charge(11);
     g_set_fpr_single(1, g_fnmsubs(f1, t, load_float(p + 8)));

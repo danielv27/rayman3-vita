@@ -26,6 +26,6 @@ void Global5A6D0_Times255(void) {
     g_charge(6);
     float scale = read_float(CONSTANT_255);
     float value = read_float(g_read32(STRUCT_POINTER) + 0x5A6D0);
-    float product = scale * value;  // fmuls: one rounding to single precision
+    float product = g_single((double)scale * value);  // fmuls
     g_set_fpr_single(1, (double)product);
 }

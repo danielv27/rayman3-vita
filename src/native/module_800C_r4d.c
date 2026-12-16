@@ -75,7 +75,7 @@ void CounterTimesMilli_800C80C0(void) {
         g_charge(15);
         float last = float_from_bits(g_read32(LAST_FLOAT));
         g_write32(PENDING, 0);
-        g_set_fpr_single(1, milli * last);
+        g_set_fpr_single(1, g_single((double)milli * last));
         return;
     }
     uint32_t previous = g_read32(CURRENT);
@@ -92,5 +92,5 @@ void CounterTimesMilli_800C80C0(void) {
         g_write32(PREVIOUS, previous);
         g_write32(CURRENT, counter);
     }
-    g_set_fpr_single(1, milli * value);
+    g_set_fpr_single(1, g_single((double)milli * value));
 }

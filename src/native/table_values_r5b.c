@@ -61,10 +61,10 @@ void EntryScaledValue_800A0EEC(void) {
     uint32_t h = g_read16(e + 0x38);
     uint32_t w = g_read32(current + 0xC);
     float s = load_float(SCALE_805D74E4);
-    float t = float_of_bits(K_3ACCCCCD) * (float)w;
-    t = (float)h * t;
-    t = s * t;
-    g_set_fpr_single(1, (double)(float)(g_fpr(1) * (double)t));
+    float t = g_single((double)float_of_bits(K_3ACCCCCD) * (float)w);
+    t = g_single((double)h * t);
+    t = g_single((double)s * t);
+    g_set_fpr_single(1, g_single(g_fpr(1) * (double)t));
 }
 
 // 800A0F78 (a, b, f1) -> f1: for the 14-byte entry a of record b (low bytes of r3 and
@@ -89,14 +89,14 @@ void EntryScaledSum_800A0F78(void) {
     uint32_t h = g_read16(e + 0x36);
     float k = float_of_bits(K_3B0887F9);
     float wf = (float)w;
-    float kw = k * wf;
+    float kw = g_single((double)k * wf);
     float s = load_float(SCALE_805D74E0);
-    float u = (float)h * kw;
-    u = s * u;
-    float t = wf * (float)v;
-    t = k * t;
+    float u = g_single((double)h * kw);
+    u = g_single((double)s * u);
+    float t = g_single((double)wf * (float)v);
+    t = g_single((double)k * t);
     u = g_fmadds(s, t, u);
-    g_set_fpr_single(1, (double)(float)(g_fpr(1) * (double)u));
+    g_set_fpr_single(1, g_single(g_fpr(1) * (double)u));
 }
 
 // 80106A68 (i) -> the word at 80228A58 + i * 0x14 + 4: the second word of entry i of a

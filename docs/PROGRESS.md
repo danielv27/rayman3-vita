@@ -3,7 +3,7 @@
 Share of the game's functions that are native and pass their differential test
 (CLAUDE.md rule 4). Written by `tools/difftest.py --write-progress`; do not edit.
 
-**774 of 8308 game functions (9.32%)**, 2026-12-15.
+**775 of 8308 game functions (9.33%)**, 2026-12-16.
 
 The count covers the game's own code in `main.dol`. Startup code, the C library, the
 debug kernel and the GameCube SDK are not counted: nothing replaces them one by one,
@@ -491,6 +491,7 @@ they go away with the recompiled code.
 | `8013CCE8` | `ReturnOneVia80148870_8013CCE8` | `src/native/word_wrappers_r4e.c` | 62 | 11 |
 | `8013CDE8` | `Table8050D040_ClearA0_8013CDE8` | `src/native/module_8013_r3c.c` | 92 | 22 |
 | `8013D174` | `SetWord805D9350_8013D174` | `src/native/module_8013_r3c.c` | 60 | 3 |
+| `8013D6A8` | `KeyedPairBlend_8013D6A8` | `src/native/keyed_blend_r6.c` | 34 | 83–87 |
 | `8013DD44` | `ObjectBlock_Set21Words` | `src/native/object_block_fields_r2d.c` | 125 | 57 |
 | `8013DD84` | `ObjectBlock_GetFloats58CC` | `src/native/object_block_fields_r2d.c` | 125 | 5 |
 | `8013DE64` | `ObjectBlock_SetByteD8` | `src/native/object_block_fields_r2d.c` | 125 | 2 |

@@ -43,5 +43,5 @@ void SquareSingle(void) {
     g_charge(2);
     double x = g_fpr(1);
     double product = x * round_to_25_bits(x);  // the reference multiplies in double
-    g_set_fpr_single(1, (double)(float)product);       // then rounds once to single
+    g_set_fpr_single(1, (double)g_single(product));    // then rounds once to single
 }

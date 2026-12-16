@@ -40,7 +40,7 @@ static uint32_t float_to_bits(float value) {
 
 void AccumulateScaledVectors_801407E8(void) {
     g_charge(73);
-    float s = bits_to_float(SCALE_BITS) * (float)G_ARG(0);
+    float s = g_single((double)bits_to_float(SCALE_BITS) * (float)G_ARG(0));
     int32_t a[3], b[3];
     float v[3], w[3];
     for (int i = 0; i < 3; i++) a[i] = (int32_t)g_read32(INTS_A + 4 * i);

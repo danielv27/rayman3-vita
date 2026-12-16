@@ -73,7 +73,7 @@ void Vec3TimesMatrix3x3(void) {
     g_charge(31);
     uint32_t out = G_ARG(0), m = G_ARG(1), v = G_ARG(2);
     for (uint32_t i = 0; i < 3; i++) {
-        float sum = load_float(m + 0x10 + 4 * i) * load_float(v + 4);
+        float sum = g_single((double)load_float(m + 0x10 + 4 * i) * load_float(v + 4));
         sum = fmaf(load_float(m + 4 * i), load_float(v + 0), sum);
         sum = fmaf(load_float(m + 0x20 + 4 * i), load_float(v + 8), sum);
         store_float(out + 4 * i, sum);

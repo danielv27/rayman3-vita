@@ -84,7 +84,7 @@ void Transform_LinearTimesVec3_8007579C(void) {
     } else if (type >= 3) {
         g_charge(26);
         for (uint32_t i = 0; i < 3; i++)
-            store_float(out + 4 * i, load_float(v + 4 * i) * load_float(t + 0x44 + 4 * i));
+            store_float(out + 4 * i, g_single((double)load_float(v + 4 * i) * load_float(t + 0x44 + 4 * i)));
     } else if (type >= 1) {
         if (out == v) {
             g_charge(17);
@@ -121,7 +121,7 @@ void Transform_AddTranslation_80076780(void) {
         g_charge(28);
         for (uint32_t i = 0; i < 3; i++) {
             uint32_t at = t + 0x34 + 4 * i;
-            store_float(at, load_float(at) + load_float(v + 4 * i));
+            store_float(at, g_single((double)load_float(at) + load_float(v + 4 * i)));
         }
     }
 }
@@ -260,7 +260,7 @@ void Matrix3x3_TimesTransposed_80078944(void) {
     for (uint32_t r = 0; r < 3; r++) {
         for (uint32_t c = 0; c < 3; c++) {
             uint32_t ac = a + 0x10 * c, br = b + 0x10 * r;
-            float sum = load_float(ac + 4) * load_float(br + 4);
+            float sum = g_single((double)load_float(ac + 4) * load_float(br + 4));
             sum = fmaf(load_float(ac + 0), load_float(br + 0), sum);
             sum = fmaf(load_float(ac + 8), load_float(br + 8), sum);
             store_float(out + 0x10 * r + 4 * c, sum);
@@ -292,7 +292,7 @@ void Vec3_ProjectOntoPlaneAlong_8007E04C(void) {
         den = 1.0f;
     } else {
         charge += 10;
-        den = load_float(d + 4) * load_float(n + 4);
+        den = g_single((double)load_float(d + 4) * load_float(n + 4));
         den = fmaf(load_float(d + 0), load_float(n + 0), den);
         den = fmaf(load_float(d + 8), load_float(n + 8), den);
     }
@@ -302,17 +302,17 @@ void Vec3_ProjectOntoPlaneAlong_8007E04C(void) {
         return;
     }
     charge += 43;
-    float num = load_float(p + 4) * load_float(n + 4);
+    float num = g_single((double)load_float(p + 4) * load_float(n + 4));
     num = fmaf(load_float(p + 0), load_float(n + 0), num);
     // Negated after its rounding, as fnmadds does. Kept apart (volatile) because a
     // compiler turns -fmaf(a, b, c) into one fused (-a * b) - c, which differs in the
     // sign of an exact zero: p . n = +0.0 must give -0.0 here (seen in the scripted run).
     volatile float dot = fmaf(load_float(p + 8), load_float(n + 8), num);
     num = -dot;
-    float k = num / den;
+    float k = g_single((double)num / den);
     float step[3];
     for (uint32_t i = 0; i < 3; i++)
-        step[i] = k * load_float(d + 4 * i);
+        step[i] = g_single((double)k * load_float(d + 4 * i));
     if (out != p) {
         charge += 6;
         for (uint32_t i = 0; i < 3; i++)
@@ -320,5 +320,5 @@ void Vec3_ProjectOntoPlaneAlong_8007E04C(void) {
     }
     g_charge(charge + 12 + 2);
     for (uint32_t i = 0; i < 3; i++)
-        store_float(out + 4 * i, load_float(out + 4 * i) + step[i]);
+        store_float(out + 4 * i, g_single((double)load_float(out + 4 * i) + step[i]));
 }

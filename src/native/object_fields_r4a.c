@@ -248,10 +248,10 @@ void IdLookupScaledVec_8004B264(void) {
         g_charge(38);
         uint32_t s = g_read32(obj + 0x148);
         uint32_t n = g_read32(BIG_STRUCT + 0xB4);
-        float factor = 1000.0f / (float)n;
-        v0 = float_bits(bits_float(g_read32(s + 0xF8)) * factor);
-        v1 = float_bits(bits_float(g_read32(s + 0xFC)) * factor);
-        v2 = float_bits(bits_float(g_read32(s + 0x100)) * factor);
+        float factor = g_single(1000.0 / (float)n);
+        v0 = float_bits(g_single((double)bits_float(g_read32(s + 0xF8)) * factor));
+        v1 = float_bits(g_single((double)bits_float(g_read32(s + 0xFC)) * factor));
+        v2 = float_bits(g_single((double)bits_float(g_read32(s + 0x100)) * factor));
     } else {
         g_charge(6);
         v0 = g_read32(obj + 0x3C);

@@ -59,7 +59,7 @@ void AccumulateFloat805D9300_8013A0B0(void) {
     double sum = load_single(FLOAT_SUM);
     uint32_t count = g_read32(SUM_COUNT);
     double value = g_fpr(1);
-    float total = (float)(sum + value);
+    float total = g_single(sum + value);
     g_write32(FLOAT_LAST, store_single_bits(value));
     g_write32(SUM_COUNT, count + 1);
     g_write32(FLOAT_SUM, store_single_bits((double)total));

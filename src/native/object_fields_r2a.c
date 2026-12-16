@@ -124,7 +124,7 @@ void Record34_Unpack_8004CB64(void) {
     uint32_t bits = g_read32(p + 0x38);
     float value;
     memcpy(&value, &bits, sizeof value);
-    float quotient = value / 100.0f;
+    float quotient = g_single((double)value / 100.0);
     memcpy(&bits, &quotient, sizeof bits);
     g_write32(G_ARG(3), bits);
     G_RETURN(g_read8(p + 0x34));

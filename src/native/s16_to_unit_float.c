@@ -22,7 +22,7 @@ void S16x4ToUnitFloats(void) {
     float k;
     memcpy(&k, &k_bits, sizeof k);
     for (uint32_t i = 0; i < 4; i++) {
-        float value = (float)(int16_t)g_read16(in + 2 * i) * k;
+        float value = g_single((double)(int16_t)g_read16(in + 2 * i) * k);
         uint32_t bits;
         memcpy(&bits, &value, sizeof bits);
         g_write32(out + 4 * i, bits);

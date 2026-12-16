@@ -97,7 +97,7 @@ static void set_translation(bool subtract) {
     uint32_t sp = g_gpr(1), frame = sp - 0x20, temp = frame + 8;
     for (uint32_t i = 0; i < 3; i++) {
         float x = load_float(a + 4 * i), y = load_float(b + 4 * i);
-        store_float(temp + 4 * i, subtract ? x - y : x + y);
+        store_float(temp + 4 * i, g_single(subtract ? (double)x - y : (double)x + y));
     }
     g_set_gpr(4, temp);
     g_set_gpr(1, frame);
@@ -127,7 +127,7 @@ void Object_AddVec6CToTranslation_80087BBC(void) {
     g_charge(18);
     uint32_t q = g_gpr(3);
     for (uint32_t i = 0; i < 3; i++)
-        store_float(q + 4 * i, load_float(q + 4 * i) + load_float(p + 0x6C + 4 * i));
+        store_float(q + 4 * i, g_single((double)load_float(q + 4 * i) + load_float(p + 0x6C + 4 * i)));
 }
 
 // 80089DF8 (p): when bit 0x4 of the word at p + 0xC is set, first keeps copies of the

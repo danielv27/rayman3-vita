@@ -38,11 +38,11 @@ void Vec3_CrossW1(void) {
     g_charge(24);
     uint32_t out = G_ARG(0), a = G_ARG(1), b = G_ARG(2);
     uint32_t one = g_read32(CONST_ONE);
-    float p = load_float(a + 8) * load_float(b + 4);
+    float p = g_single((double)load_float(a + 8) * load_float(b + 4));
     store_float(out + 0, fused_sub(load_float(a + 4), load_float(b + 8), p));
-    p = load_float(a + 0) * load_float(b + 8);
+    p = g_single((double)load_float(a + 0) * load_float(b + 8));
     store_float(out + 4, fused_sub(load_float(a + 8), load_float(b + 0), p));
-    p = load_float(a + 4) * load_float(b + 0);
+    p = g_single((double)load_float(a + 4) * load_float(b + 0));
     store_float(out + 8, fused_sub(load_float(a + 0), load_float(b + 4), p));
     g_write32(out + 0xC, one);
 }

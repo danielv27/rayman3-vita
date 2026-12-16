@@ -52,7 +52,7 @@ recompiled original. This is the routine.
 which each of those functions is replaced by its recompiled original run in one piece
 (`build/rayman3 --atomic-natives`): the same functions, uninterruptible in both, taking
 their time from the caller's slice in both. Since 2026-12-15 the two keep the same
-clock: **with 774 functions both runs reach frame 8000 after the same number of
+clock: **with 775 functions both runs reach frame 8000 after the same number of
 instructions, and 105 bytes of memory differ.** What may differ, and nothing else:
 
 - the stack below the stack pointer, and frames on other threads' stacks (native code
@@ -303,11 +303,12 @@ What a native function is not held to, as of 2026-12-15 (each was raised by a re
   set** (the non-IEEE mode; found in round 6, where a function's products came out
   below the smallest normal single on 9 of 34 calls): a single-precision result that
   small becomes a zero of the same sign. `g_single(value in double)` in `guest/guest.h`
-  rounds as the reference does, with that; new float code uses it for every `fadds`,
-  `fsubs`, `fmuls`, `fdivs` result that could be that small. The float functions
-  written before it (rounds 1 to 6) use plain float arithmetic: right unless such a
-  result occurs, which no compared call and no whole-run comparison has shown; they
-  are to be moved over in one pass. A float comparison in the original sets four of those bits on every call,
+  rounds as the reference does, with that; float code uses it for every `fadds`,
+  `fsubs`, `fmuls`, `fdivs` and `frsp` result (the float functions written before it
+  were moved over on 2026-12-16; an integer made into a float is left as a cast, its
+  result being a whole number). The reference does not treat the fused operations
+  so, and native code follows the reference; whether the console does is not checked
+  (the comparison with Dolphin has shown no difference there). A float comparison in the original sets four of those bits on every call,
   not only on bad input; the game reads FPSCR in two places only (a getter at 800A8D20
   and the save of a thread's float registers at 800C0888), and the whole-run comparison
   (`tools/native_run_diff.py`) would show it reaching memory.

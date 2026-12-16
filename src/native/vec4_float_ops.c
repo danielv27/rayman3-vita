@@ -74,7 +74,7 @@ void Vec4_ScaleVec3W1(void) {
     uint32_t out = G_ARG(0), v = G_ARG(1);
     double scale = g_fpr(1);
     for (uint32_t i = 0; i < 3; i++)
-        store_float(out + 4 * i, (float)(scale * (double)load_float(v + 4 * i)));
+        store_float(out + 4 * i, g_single(scale * (double)load_float(v + 4 * i)));
     g_write32(out + 0xC, ONE_BITS);
 }
 
@@ -94,7 +94,7 @@ void Vec4_AddVec3W1(void) {
     uint32_t out = G_ARG(0), a = G_ARG(1), b = G_ARG(2);
     for (uint32_t i = 0; i < 3; i++) {
         double x = load_float(a + 4 * i), y = load_float(b + 4 * i);
-        store_float(out + 4 * i, (float)(x + y));
+        store_float(out + 4 * i, g_single(x + y));
     }
     g_write32(out + 0xC, ONE_BITS);
 }
@@ -108,7 +108,7 @@ void Vec3TimesMatrix3x3W1(void) {
     g_charge(33);
     uint32_t out = G_ARG(0), m = G_ARG(1), v = G_ARG(2);
     for (uint32_t i = 0; i < 3; i++) {
-        float sum = load_float(m + 0x10 + 4 * i) * load_float(v + 4);
+        float sum = g_single((double)load_float(m + 0x10 + 4 * i) * load_float(v + 4));
         sum = fmaf(load_float(m + 4 * i), load_float(v + 0), sum);
         sum = fmaf(load_float(m + 0x20 + 4 * i), load_float(v + 8), sum);
         store_float(out + 4 * i, sum);
