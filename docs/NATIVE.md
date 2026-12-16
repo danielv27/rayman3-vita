@@ -145,6 +145,10 @@ What the first thirty functions taught (the pilot of decision 0004):
 
 Not compared: the stack below the caller's stack pointer (dead after the return; native
 code keeps its locals on the host stack), and the registers a function may clobber.
+"Below the stack pointer" is the 64 KB under it, but never past the end of the stack
+it is in: the running thread's, or at start-up, before the OS has threads, the one that
+sits on the DOL's `.bss`. Until round 10 the 64 KB reached into `.bss` at start-up and
+stores there went uncompared.
 
 A float tolerance, if a function ever needs one, is written next to its entry in
 `natives.def` and in the function's comment (rule 4). None so far: results are bit-exact.

@@ -113,6 +113,7 @@ bool r3_pad_hw_write(uint32_t ea, unsigned size, uint64_t value);
 
 // loader.c
 bool r3_load_dol(const char *path);
+extern uint32_t r3_dol_bss_end;  // guest address where the DOL's .bss ends (the first stack sits on it)
 bool r3_setup_boot_info(const char *disc_root);
 
 // symbols.c

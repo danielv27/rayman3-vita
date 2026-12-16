@@ -27,6 +27,8 @@ static uint32_t be32(const uint8_t *p) {
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
+uint32_t r3_dol_bss_end;
+
 bool r3_load_dol(const char *path) {
     size_t size;
     uint8_t *dol = read_file(path, &size);
@@ -44,7 +46,8 @@ bool r3_load_dol(const char *path) {
         }
         memcpy(dest, dol + offset, length);
     }
-    // .bss needs no work: guest RAM starts zeroed.
+    // .bss needs no work: guest RAM starts zeroed. Address at 0xD8, size at 0xDC.
+    r3_dol_bss_end = be32(dol + 0xD8) + be32(dol + 0xDC);
     free(dol);
     return true;
 }

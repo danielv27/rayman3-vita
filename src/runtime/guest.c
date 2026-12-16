@@ -1017,11 +1017,29 @@ static void replay(void) {
 // Compared: the return value (r3, or both halves of f1), the registers a function must
 // preserve, which bytes of RAM were written and what they were left with, and the game
 // time taken. Not compared: the 64 KB below the caller's stack pointer (dead once the
-// function has returned) and the link-register slot of the caller's frame (sp+4, which a
-// function with a frame of its own may write and a native one does not). A call during
+// function has returned), down to the end of the stack it is in and no further (below
+// that lie data: at start-up the first stack sits on the DOL's .bss), and the
+// link-register slot of the caller's frame (sp+4, which a function with a frame of its
+// own may write and a native one does not). A call during
 // which the original reaches hardware registers is run once and not compared.
 
 enum { PATH_LENGTHS = 64 };  // how many different path lengths a result line can show
+
+// The lowest offset of the stack that holds sp_offset: the end of the stack of the SDK
+// thread it belongs to (the thread records are linked from 800000DC, a thread's stack
+// starts at +0x304 and ends at +0x308, as in tools/native_run_diff.py); otherwise the end
+// of the DOL's .bss, which the first stack sits on before the OS makes it a thread's.
+static uint32_t stack_floor(uint32_t sp_offset) {
+    uint32_t thread = g_read32(0x800000DCu);
+    for (int n = 0; n < 400 && thread >= 0x80000000u && thread < 0x81800000u - 0x310; n++) {
+        uint32_t base = g_read32(thread + 0x304) & 0x3FFFFFFFu, end = g_read32(thread + 0x308) & 0x3FFFFFFFu;
+        if (end <= sp_offset && sp_offset < base)
+            return end;
+        thread = g_read32(thread + 0x2FC);
+    }
+    uint32_t bss_end = r3_dol_bss_end & 0x3FFFFFFFu;
+    return bss_end <= sp_offset ? bss_end : 0;
+}
 
 typedef struct {
     GuestNative fn;
@@ -1125,6 +1143,9 @@ static int diff_call(CPUState *ctx, unsigned index) {
     CPUState after_a = cpu;
     unsigned count_a = undo_count;
     uint32_t sp_offset = sp & 0x3FFFFFFFu, dead_low = sp_offset > 0x10000 ? sp_offset - 0x10000 : 0;
+    uint32_t floor_offset = stack_floor(sp_offset);
+    if (dead_low < floor_offset)
+        dead_low = floor_offset;
 #define DIFF_SKIPPED(o) (((o) >= dead_low && (o) < sp_offset) || ((o) >= sp_offset + 4 && (o) < sp_offset + 8))
 
     if (!returned || diff_hardware) {
@@ -1260,8 +1281,10 @@ int r3_difftest_report(void) {
                (unsigned long long)t->high);
         for (unsigned i = 0; i < t->lengths; i++)
             printf("%s %llu (%u)", i ? "," : "", (unsigned long long)t->length[i], t->length_calls[i]);
-        printf("%s%s%s\n", t->lengths == PATH_LENGTHS ? ", ..." : "", t->with_hardware ? "; some calls reached hardware or an exception handler and were not compared" : "",
-               bare_return ? "; the original is a bare return" : "");
+        printf("%s", t->lengths == PATH_LENGTHS ? ", ..." : "");
+        if (t->with_hardware)
+            printf("; %u more calls reached hardware or an exception handler and were not compared", t->with_hardware);
+        printf("%s\n", bare_return ? "; the original is a bare return" : "");
     }
     return failed;
 }
