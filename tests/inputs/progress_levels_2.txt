@@ -1,0 +1,449 @@
+# Progress through the levels, part 2: the second map (intro_15). The opening of
+# tests/inputs/progress_levels_1.txt cut at frame 7640 (its random play ends the flight and
+# intro_15 loads at about frame 7700), then no input while the score panel and the cutscenes
+# with Murfy play (about frames 7800-12800; they pass by themselves), then from frame 12800
+# a seeded random walk with long stick holds, jumps and punches (a throwaway generator in
+# the scratch folder, seed 4). Run 22000 frames. Adds 4 functions not called in the other
+# runs: three at the map change (frame 7700) and one in the walk (from frame 13566).
+# After the cutscenes the camera stays where the last cutscene left it and does not follow
+# Rayman; stick left brings him into view from the right edge, near the big tree.
+# Frame numbers are video frames since power-on (format: src/runtime/pad_hw.c).
+
+# From power-on to the first level, with no memory card (format: src/runtime/pad_hw.c).
+# Frame numbers are video frames since boot. Found with --strings, which logs the text
+# on screen.
+
+1500 A              # language screen: confirm English
+1510
+1800 DOWN           # "No Memory Card inserted in Slot A": move from Retry ...
+1810
+1830 A              # ... to "Continue without saving". The trailer video follows (skipped),
+1840                # then the title screen loads (fix.lvl, menumap).
+3000 START          # title screen, "Press START". It needs a long press.
+3060
+3300 A              # "New" (the other entry is "Load")
+3330
+3600 RIGHT          # the memory card question again: Retry -> Continue without saving
+3620
+3660 A              # the intro video (skipped), then the first level loads (intro_10)
+3690
+
+# From frame 4400: seeded random play (tools/oracle/make_inputs.py, seed 2147483648).
+4400 Y stick -90 -90
+4408 Z stick -90 -90
+4453 Z stick 127 0
+4476 stick 0 127
+4521 stick 0 -128
+4558 Z stick -128 0
+4573 stick -128 0
+4607 Z stick 90 -90
+4645 Y Z stick -90 90
+4674 stick -90 90
+4719 X stick 0 127
+4740 B X stick -90 -90
+4762 R stick -90 90
+4779 R stick -128 0
+4813 Y stick -90 -90
+4849 stick -90 -90
+4892 stick -90 -90
+4914 R
+4943 L R stick 0 127
+4969 stick 0 -128
+4994 A Y Z stick 90 -90
+5022 stick -90 -90
+5059 stick -90 -90
+5084 B R stick -128 0
+5099 R stick 90 90
+5107
+5141 L
+5165 stick 0 127
+5207 stick 0 127
+5230 X stick -90 90
+5261 X stick 0 127
+5278 X Y stick 0 127
+5298 X stick 0 127
+5331 Y stick 0 -128
+5356 L Y stick 90 -90
+5366 Y stick 90 -90
+5390 L X Y stick 127 0
+5425 A L Z stick -90 -90
+5465 R Z
+5482 B Z stick -90 -90
+5515 B stick 0 -128
+5539 B stick 0 -128
+5555 A B stick 0 -128
+5581 L Z stick 127 0
+5601 Z stick 127 0
+5619 stick 127 0
+5635 X Y stick 127 0
+5666 Z stick 127 0
+5695 X stick 127 0
+5717 B L X stick 127 0
+5738 stick 127 0
+5775 R Y
+5814 B R
+5841 stick 0 127
+5879 stick 0 127
+5912 stick -128 0
+5930
+5973 L stick 127 0
+6000 stick 90 -90
+6043 stick 90 -90
+6063 stick 90 -90
+6104 R stick 90 -90
+6133 R stick 0 -128
+6156 X stick -128 0
+6186 B Z stick -128 0
+6195 L R Z
+6222 L R Z stick -90 90
+6239 R X stick -90 90
+6266 stick -90 -90
+6289 stick 90 90
+6302 stick -128 0
+6315 stick -90 -90
+6340 Z stick 0 127
+6358 stick -90 -90
+6390 stick 0 -128
+6434
+6463 X stick 0 -128
+6491 stick 0 -128
+6517 A Y stick 0 -128
+6553 A stick 0 -128
+6576 R stick 0 -128
+6603 stick -90 -90
+6614 B stick 127 0
+6652 stick 0 -128
+6668
+6681 L stick -90 90
+6689 stick 127 0
+6702 stick 127 0
+6721 B stick -90 -90
+6748 A stick -90 -90
+6764 stick -90 -90
+6772 A B stick -90 -90
+6803 B L R stick 0 -128
+6828 L
+6855 L
+6882 Z stick -90 90
+6890 Y Z stick -128 0
+6934 Z stick 90 90
+6949 Y Z stick 90 90
+6974 Y stick 90 90
+7001 A stick 90 90
+7032 stick 90 90
+7055 stick 90 90
+7097 stick 0 127
+7129 stick 90 90
+7174 A Z stick 90 90
+7197 stick 0 127
+7217 stick 127 0
+7230 L Y
+7270 L R
+7313 L R
+7355 L R X stick -90 90
+7372 L stick -90 90
+7384 L Z stick -128 0
+7422 Z stick 0 127
+7430
+7465 stick 0 -128
+7485 A stick 0 -128
+7524 A Y stick 0 -128
+7549 R stick 0 -128
+7564 R stick 0 -128
+7579 R stick 0 -128
+7619 R Z
+
+# From frame 12800: random walk, long stick holds, jumps and punches (seed 4).
+12800 stick 0 -128
+12840 B stick 0 -128
+12846 stick 0 -128
+12860 A stick 0 -128
+12866 stick 0 -128
+12880 A stick 0 -128
+12910 stick 0 -128
+12956 A stick 0 -128
+12962 stick 0 -128
+12994 A stick 0 -128
+13000 stick 0 -128
+13014 A stick 0 -128
+13015 A stick 0 -128
+13021 stick 0 -128
+13044 stick 127 0
+13183 stick -90 90
+13248 A stick -90 90
+13254 stick -90 90
+13268 A stick -90 90
+13298 stick -90 90
+13414 stick -128 0
+13498 B stick -128 0
+13504 stick -128 0
+13527 A stick -128 0
+13533 stick -128 0
+13544 A stick -128 0
+13550 stick -128 0
+13564 A stick -128 0
+13579 stick -128 0
+13594 stick -128 0
+13656 stick -90 90
+13808 A stick -90 90
+13814 stick -90 90
+13827 stick -128 0
+13828 A stick -90 90
+13858 stick -90 90
+13896 B stick -128 0
+13902 stick -128 0
+13913 B stick -128 0
+13918
+13919 stick -128 0
+13992 A
+13998
+14012 A
+14042
+14166 stick -90 -90
+14189 A stick -90 -90
+14195 stick -90 -90
+14214 A stick -90 -90
+14220 stick -90 -90
+14231 B stick -90 -90
+14234 A stick -90 -90
+14237 stick -90 -90
+14264 stick -90 -90
+14300 stick -90 -90
+14364 A stick -90 -90
+14370 stick -90 -90
+14384 A stick -90 -90
+14413 stick -128 0
+14414 stick -90 -90
+14430 A stick -128 0
+14436 stick -128 0
+14555 stick -90 -90
+14584 B stick -90 -90
+14590 stick -90 -90
+14624 stick 0 127
+14655 A stick 0 127
+14661 stick 0 127
+14693 stick 127 0
+14797 B stick 127 0
+14803 stick 127 0
+14836 stick 0 127
+14875 A stick 0 127
+14881 stick 0 127
+14895 A stick 0 127
+14925 stick 0 127
+14970 A stick 0 127
+14976 stick 0 127
+15022 stick 90 -90
+15190 A stick 90 -90
+15196 stick 90 -90
+15217 stick 127 0
+15377 B stick 127 0
+15383 stick 127 0
+15473 stick 90 90
+15562 stick 0 127
+15589 A stick 0 127
+15595 stick 0 127
+15768 B stick 0 127
+15774 stick 0 127
+15788 A stick 0 127
+15794 stick 0 127
+15846 stick -90 90
+15925 A stick -90 90
+15926 stick 90 -90
+15931 stick -90 90
+15945 A stick -90 90
+15975 stick -90 90
+16030 A stick 90 -90
+16036 stick 90 -90
+16038 stick -90 90
+16050 A stick 90 -90
+16080 B stick -90 90
+16086 stick -90 90
+16229 stick 127 0
+16299 A stick 127 0
+16305 stick 127 0
+16334 B stick 127 0
+16340 stick 127 0
+16370 A stick 127 0
+16376 stick 127 0
+16384 stick 90 90
+16433 A stick 90 90
+16439 stick 90 90
+16474 stick -128 0
+16543 A stick -128 0
+16549 stick -128 0
+16563 A stick -128 0
+16593 stick -128 0
+16624 A stick -128 0
+16630 stick -128 0
+16639
+16644 A stick -128 0
+16674 stick -128 0
+16690 A
+16696
+16755 B
+16761
+16809 B
+16815
+16833 A
+16839
+16890 A
+16896
+16899 stick 127 0
+16910 A
+16937 A stick 127 0
+16940
+16943 stick 127 0
+17015 A stick 127 0
+17021 stick 127 0
+17032 stick 127 0
+17164 A stick 127 0
+17168 stick -90 -90
+17170 stick 127 0
+17184 A stick 127 0
+17214 stick 127 0
+17260 A stick -90 -90
+17266 stick -90 -90
+17280 A stick -90 -90
+17310 stick -90 -90
+17322 A stick -90 -90
+17328 stick -90 -90
+17379 A stick -90 -90
+17385 stick -90 -90
+17397 stick -90 -90
+17426 A stick -90 -90
+17432 stick -90 -90
+17446 A stick -90 -90
+17476 stick -90 -90
+17575 B stick -90 -90
+17581 stick -90 -90
+17637 stick 0 127
+17761 stick 90 -90
+17777 A stick 90 -90
+17783 stick 90 -90
+17797 A stick 90 -90
+17827 stick 90 -90
+17950 A stick 90 -90
+17956 stick 90 -90
+17980 stick -128 0
+18014 A stick -128 0
+18020 stick -128 0
+18034 A stick -128 0
+18057 stick 90 90
+18064 stick -128 0
+18105 A stick 90 90
+18111 stick 90 90
+18121 stick 0 -128
+18195 A stick 0 -128
+18201 stick 0 -128
+18250 stick 90 -90
+18343 stick 127 0
+18384 A stick 127 0
+18390 stick 127 0
+18468 A stick 127 0
+18474 stick 127 0
+18531 stick -90 90
+18570 A stick -90 90
+18576 stick -90 90
+18618 A stick -90 90
+18624 stick -90 90
+18634 stick 0 127
+18753 stick 90 -90
+18822 A stick 90 -90
+18828 stick 90 -90
+18849 A stick 90 -90
+18855 stick 90 -90
+18886 A stick 90 -90
+18892 stick 90 -90
+18899 stick -128 0
+19024 stick -90 90
+19092 A stick -90 90
+19098 stick -90 90
+19112 A stick -90 90
+19142 stick -90 90
+19249 B stick -90 90
+19255 stick -90 90
+19290 stick -128 0
+19359 stick 0 127
+19428 A stick 0 127
+19434 stick 0 127
+19437
+19448 A stick 0 127
+19478 stick 0 127
+19499 stick -90 90
+19605 A stick -90 90
+19611 stick -90 90
+19625 A stick -90 90
+19655 stick -90 90
+19767 stick -90 90
+19795 A stick -90 90
+19801 stick -90 90
+19827 A stick -90 90
+19833 stick -90 90
+19871 stick -128 0
+19919 B stick -128 0
+19925 stick -128 0
+19972 A stick -128 0
+19978 stick -128 0
+19996
+20050 A
+20056
+20070 A
+20098 stick -90 90
+20100
+20160 stick 0 -128
+20249 stick 127 0
+20311 A stick 127 0
+20317 stick 127 0
+20399 A stick 127 0
+20405 stick 127 0
+20456 A stick 127 0
+20462 stick 127 0
+20476 A stick 127 0
+20506 stick 127 0
+20541 stick 127 0
+20604 A stick 127 0
+20610 stick 127 0
+20644 stick -90 -90
+20713 A stick -90 -90
+20719 stick -90 -90
+20730 stick -90 90
+20733 A stick -90 -90
+20763 stick -90 -90
+20840 A stick -90 90
+20846 stick -90 90
+20866 A stick -90 90
+20872 stick -90 90
+20882 stick -90 90
+20886 A stick -90 90
+20916 stick -90 90
+21023 A stick -90 90
+21029 stick -90 90
+21040 stick -90 -90
+21043 A stick -90 90
+21073 stick -90 90
+21163 A stick -90 -90
+21169 stick -90 -90
+21217 B stick -90 -90
+21223 stick -90 -90
+21254 A stick -90 -90
+21260 stick -90 -90
+21297 A stick -90 -90
+21303 stick -90 -90
+21340 stick -90 90
+21413 B stick -90 90
+21419 stick -90 90
+21475 stick -90 90
+21507 B stick -90 90
+21513 stick -90 90
+21582 A stick -90 90
+21588 stick -90 90
+21602 A stick -90 90
+21632 stick -90 90
+21688
+21868 A
+21874
+21888 A
+21918
+21946 B
+21952
+21962 stick -128 0

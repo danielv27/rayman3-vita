@@ -34,7 +34,10 @@ recompiled original. This is the routine.
    way the game is run once for each recorded run in `tests/inputs/runs.txt`, side by
    side, about a minute and a half; `--input SCRIPT` uses one run alone and is quicker).
    A function passes when at least one run compares calls of it and none finds a
-   difference. At sampled calls the game stops,
+   difference. A function called only by native functions that are themselves compared
+   on every call (rarely called ones are) runs only inside their comparison, where calls
+   are not sampled; the tool tests such functions again with nothing else under test,
+   and repeats that while it finds more. At sampled calls the game stops,
    runs the original and the native version from the same state and compares them: they
    must agree on the return value, on which bytes of RAM they wrote and with what
    values, on the registers a function must preserve, and on the game time taken. The

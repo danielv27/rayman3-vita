@@ -1,0 +1,107 @@
+# The title menu's Options, every setting changed once: the controller page (rumble), the
+# sound page (three volume bars and the sound mode), the picture page (screen centring with
+# the pad and with the stick, accepted once and cancelled once, and the widescreen switch),
+# then back to the title menu and its help box (Z). No memory card in the build.
+# Made by hand a few hundred frames at a time, looking at --screenshot. Run 6600 frames.
+# Notes: menu presses of 10 frames, 30 or more apart, all register; leaving a page puts the
+# cursor back on the first entry; A flips an on/off setting, LEFT/RIGHT step a value.
+
+1500 A              # language screen: confirm English
+1510
+1800 DOWN           # no-card prompt: Retry -> Continue without saving
+1810
+1830 A              # the trailer (skipped), then the title screen
+1840
+3000 START          # title screen: a long press opens the menu (New, Load, Options, Album)
+3060
+3300 DOWN           # New -> Load
+3310
+3340 DOWN           # Load -> Options
+3350
+3400 A              # open Options (controller, sound, picture)
+3410
+3720 A              # the controller page
+3730
+3800 A              # rumble switched on
+3810
+3850 RIGHT
+3860
+3900 UP
+3910
+3960 B              # back to Options (cursor on the first entry again)
+3970
+4060 DOWN           # -> the sound page
+4070
+4110 A
+4120
+4200 RIGHT          # music volume up, then down twice
+4210
+4240 LEFT
+4250
+4280 LEFT
+4290
+4320 DOWN           # effects volume down and up
+4330
+4360 LEFT
+4370
+4400 RIGHT
+4410
+4440 DOWN           # speech volume down and up
+4450
+4480 LEFT
+4490
+4520 RIGHT
+4530
+4560 DOWN           # sound mode: three steps right and one back
+4570
+4600 RIGHT
+4610
+4650 RIGHT
+4660
+4700 RIGHT
+4710
+4750 LEFT
+4760
+4820 B              # back to Options
+4830
+4920 DOWN           # -> the picture page
+4930
+4960 DOWN
+4970
+5000 A
+5010
+5150 A              # screen centring: move with the pad, accept with A
+5160
+5260 LEFT
+5280
+5320 UP
+5340
+5380 RIGHT
+5390
+5420 DOWN
+5430
+5470 A
+5480
+5600 DOWN           # the widescreen switch: on with A, off with LEFT
+5610
+5650 A
+5660
+5720 LEFT
+5730
+5790 UP             # screen centring again: move with the stick, cancel with B
+5800
+5840 A
+5850
+5940 stick -128 0
+5990 stick 0 127
+6040
+6080 B
+6090
+6200 B              # back to Options, then to the title menu (cursor on New)
+6210
+6300 B
+6310
+6400 Z              # the help box, closed with A
+6410
+6500 A
+6510

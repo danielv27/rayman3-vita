@@ -205,6 +205,33 @@ that was about to expire; reviews on Fable and Opus): 240 listed, 234 merged, 1,
   stopped early for the usage limit; what they had (46 functions newly reached) is on
   the branches `play-1` and `play-2`, not merged.
 
+## Round 9 (2026-12-16)
+
+Twelve writers on Opus with 30 functions each (Fable agents avoided at Daniel's
+request), reviews on Opus, two Opus agents steering the game for recorded play.
+Merged in two steps; the first holds ten batches: 1,422 of 8,308.
+
+- **Left out:** functions whose calls do nothing (a list always empty, a value always
+  set), and five addresses that are case blocks of a jump-table switch, not functions
+  (80134978, 80134A00, 80134A30, 801B617C, 801B623C; three more in the second step).
+  Case blocks listed in rounds 7 and 8 (80134980, 80134988, 80134998, 801349E0,
+  801349F0, 80134A38, 80134A4C) behave right and stay listed for now.
+- **A gap in the test tool, found by the merge:** three functions merged in earlier
+  rounds came out as "never called" in every run. Their only callers had become native
+  this round and are called so rarely that every call is compared, and calls made
+  inside a comparison are not sampled. `tools/difftest.py` now tests such functions
+  again with nothing else under test (repeated: one was two callers deep).
+- **Reviews:** no behaviour fault in the first ten batches. In batch c a reviewer
+  found 80116BB4 leaving the second half of f0 wrong (the test does not compare it);
+  fixed before its merge.
+- **Recorded play:** six runs became nine (the title menu's Options, the pause menu
+  with quitting to the title, the second map's cutscenes and a walk); 4,984 functions
+  were called before them. A play agent reports that in the second map the camera
+  stays where the last cutscene left it and does not follow Rayman: to be compared
+  with Dolphin.
+- 80190428, held back in round 8, is listed: its original saves r31 in its frame and
+  the game later copies a byte of that word; the native writes the saved word too.
+
 ## The test inside a run (2026-12-15)
 
 Round 2 ran three times slower than round 1: five writers testing at once kept the Mac

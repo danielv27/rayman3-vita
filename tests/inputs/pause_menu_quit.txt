@@ -1,0 +1,60 @@
+# The pause menu in the first level, deliberately: its two pages (shoulder buttons and X),
+# the quit question answered No and then Yes, back to the title screen, and a new game
+# started again from there. No memory card: on the game page the save entry and the lums
+# race are greyed out and the cursor skips them; the pause menu's own Options is left out
+# here because tests/inputs/front_end_options.txt reaches the same functions.
+# Made by hand from the opening of tests/inputs/new_game.txt, looking at --screenshot.
+# Run 7600 frames (the first level has loaded again by about 7400).
+
+1500 A              # language screen: confirm English
+1510
+1800 DOWN           # "No Memory Card inserted in Slot A": move from Retry ...
+1810
+1830 A              # ... to "Continue without saving". The trailer video follows (skipped),
+1840                # then the title screen loads (fix.lvl, menumap).
+3000 START          # title screen, "Press START". It needs a long press.
+3060
+3300 A              # "New" (the other entry is "Load")
+3330
+3600 RIGHT          # the memory card question again: Retry -> Continue without saving
+3620
+3660 A              # the intro video (skipped), then the first level loads (intro_10)
+3690
+4500 START          # pause: the level page (cages, score)
+4510
+4600 R              # next page: the game page (Options, Save, Quit, Lums Race)
+4610
+4680 R              # and back
+4690
+4760 L              # the other way round
+4770
+4840 X              # X also opens the game page
+4850
+4950 DOWN           # Options -> Quit (Save is skipped)
+4960
+4990 A              # the quit question, No is preselected
+5000
+5100 A              # No: back to the game page, cursor on Options
+5110
+5220 DOWN           # Options -> Quit -> wraps past Lums Race to Options
+5230
+5260 A              # opens Options
+5270
+5420 B              # back to the game page
+5430
+5500 DOWN           # -> Quit
+5510
+5540 A
+5550
+5600 LEFT           # No -> Yes
+5610
+5640 A              # quit: back to the title screen
+5650
+6000 START          # title screen: the menu again
+6060
+6300 A              # New
+6330
+6600 RIGHT          # no-card question: Continue without saving
+6620
+6660 A              # the first level loads again
+6690

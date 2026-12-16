@@ -7,3 +7,6 @@ tests/inputs/pause_menu_random.txt 20000   # random play that also presses START
 tests/inputs/progress_levels_1.txt 8000    # another random seed in the first map; reaches the second map sooner
 tests/inputs/front_end_french.txt 7000     # the front end in French, the Load entry, random presses in the title menu
 tests/inputs/title_idle.txt 9000           # the title screen left alone until the attract sequence starts
+tests/inputs/progress_levels_2.txt 22000   # the second map: its cutscenes, then a random walk
+tests/inputs/front_end_options.txt 6600    # every setting under the title menu's Options
+tests/inputs/pause_menu_quit.txt 7600      # the pause menu's pages, quitting to the title, a new game again

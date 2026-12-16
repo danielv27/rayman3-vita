@@ -169,7 +169,7 @@ def run_in_game(args, selected, script, frames):
     docs/PROGRESS.md)}, {name: [FAIL line, its indented lines...]}, what went wrong with
     the run itself or None)."""
     run = subprocess.run([args.build, "--input", script, "--frames", str(frames),
-                          "--difftest", ",".join(name for _, name, _ in selected) if args.names else "all",
+                          "--difftest", ",".join(name for _, name, _ in selected) if len(selected) < len(natives()) else "all",
                           "--difftest-from", str(args.from_frame or 0), "--difftest-every", str(args.every or 211),
                           "--difftest-samples", str(args.samples or 400)], capture_output=True, text=True, cwd=ROOT)
     ok, bad, last = {}, {}, None
@@ -281,6 +281,26 @@ def main():
         runs = [(args.input, args.to_frame or 9000)] if args.input else [(script, args.to_frame or frames) for script, frames in recorded_runs()]
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(runs)) as pool:
             outcomes = list(pool.map(lambda run: run_in_game(args, selected, *run), runs))
+        # A function called only by functions that are themselves compared on every call
+        # (a rarely called caller is) runs only inside their comparison, where calls are
+        # not sampled. Those are tested again with nothing else under test, so that their
+        # callers run as the game runs them.
+        # Repeated while it finds more: a function may be two such callers deep.
+        tried = len(selected)
+        while True:
+            unseen = [n for n in selected
+                      if all(n[1] not in ok and all(SAYS_NOTHING[0] in line for line in bad.get(n[1], [""])[1:])
+                             for ok, bad, _ in outcomes)]
+            if not unseen or len(unseen) >= tried:
+                break
+            tried = len(unseen)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(runs)) as pool:
+                again = list(pool.map(lambda run: run_in_game(args, unseen, *run), runs))
+            names = {n[1] for n in unseen}
+            for (ok, bad, error), (ok2, bad2, error2) in zip(outcomes, again):
+                for name in names:
+                    ok.pop(name, None), bad.pop(name, None)
+                ok.update(ok2), bad.update(bad2)
         passed, problems, silent, broken = {}, {}, {}, []
         for (script, _), (ok, bad, error) in zip(runs, outcomes):
             if error:
