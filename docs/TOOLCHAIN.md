@@ -28,7 +28,7 @@ Rule of thumb: Homebrew for general tools; everything else lives in `local/tools
 | Ghidra | 12.1 PUBLIC (20260513) | NationalSecurityAgency/ghidra release `Ghidra_12.1_build` | SHA-256 `aa5cbcbb…f302` matches release notes |
 | Ghidra GameCube Loader | 1.3.1 release, asset `GameCubeLoader-1.3.0-921504c-Ghidra_12.1.zip` | Cuyler36/Ghidra-GameCube-Loader | imports `main.dol` |
 | VitaSDK | snapshot `sdk-snapshot-20261213.1005.1`, native `arm64-apple-darwin` build; `arm-vita-eabi-gcc` 15.2.0 | vitasdk/autobuilds | SHA-256 `3774e368…dd3f` matches the release's `SHA256SUMS` |
-| nodtool (nod-rs) | 2.0.0-alpha.12 (`ebd80ca`) | encounter/nod-rs release, `nodtool-macos-arm64` | its RVZ→ISO output matches Redump (see `BINARY.md`) |
+| nodtool (nod-rs) | 2.0.0-alpha.12 (`ebd80ca`) | encounter/nod release, `nodtool-macos-arm64`; fetched by `tools/recomp/generate.py` when missing, checked against the release's SHA-256 | its RVZ→ISO output matches Redump (see `BINARY.md`) |
 | DolRecomp | commit `02e27ac` (2026-10-10) | ExpansionPak/DolRecomp, fetched and built by `tools/recomp/generate.py` | its 20 tests pass; see `docs/decisions/0001-recompiler.md` |
 
 Downloaded archives are kept in `local/dl/` for reinstalls.

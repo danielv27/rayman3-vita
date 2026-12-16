@@ -2,7 +2,8 @@
 """Recompile the player's main.dol to C under gen/ (never committed).
 
 Steps, each skipped when already up to date:
-  1. Read local/paths.toml; extract the disc to local/work/disc if needed (nodtool).
+  1. Read local/paths.toml; extract the disc to local/work/disc if needed (nodtool,
+     downloaded into local/tools at the pinned release if it is not there).
   2. Check main.dol against the hash recorded in docs/BINARY.md.
   3. Fetch and build DolRecomp at the pinned commit into local/tools/DolRecomp.
   4. Run it (C backend) into gen/dolrecomp/.
@@ -15,11 +16,13 @@ Usage: tools/recomp/generate.py [--force]
 import bisect
 import hashlib
 import os
+import platform
 import re
 import struct
 import subprocess
 import sys
 import tomllib
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,6 +34,16 @@ DOLRECOMP_URL = "https://github.com/ExpansionPak/DolRecomp.git"
 DOLRECOMP_REV = "02e27aca1c408cfcb2a4079a3a5b5ab3ae39d340"  # docs/decisions/0001-recompiler.md
 MAIN_DOL_SHA256 = "5096e6f89d49563baeaa554aafaf862e29445db22f419d13a6d8db1840a591db"  # docs/BINARY.md
 
+# nodtool reads the disc image (RVZ, ISO and others). Release binaries of encounter/nod,
+# checked against the digests GitHub lists for the release (docs/TOOLCHAIN.md).
+NODTOOL_URL = "https://github.com/encounter/nod/releases/download/v2.0.0-alpha.12/nodtool-"
+NODTOOL_SHA256 = {
+    "macos-arm64": "524c0b27c0c4289e435df4474d288ea7e63d6a34814cc7c650231688dd1e53b4",
+    "macos-x86_64": "d1e7ba904c2e557fafbd3bf2d9b75a7901a2bf1568c0fb3a505fca0f30b0a833",
+    "linux-x86_64": "ee8345c004248eb82a86dd0c6068e0fcf3dc75baf68d18fe949bf4589822f5a5",
+    "linux-aarch64": "33e801c0e4aee7e714ad84e89521f50e2f79005571b9d4779b695e44ea21ff99",
+}
+
 BLR = 0x4E800020
 
 
@@ -38,13 +51,40 @@ def run(*cmd, **kw):
     subprocess.run([str(c) for c in cmd], check=True, **kw)
 
 
+def ensure_nodtool():
+    exe = TOOLS / "nodtool"
+    if exe.exists():
+        return exe
+    system = {"Darwin": "macos", "Linux": "linux"}.get(platform.system())
+    machine = {"arm64": "arm64" if system == "macos" else "aarch64", "aarch64": "aarch64",
+               "x86_64": "x86_64", "AMD64": "x86_64"}.get(platform.machine())
+    name = f"{system}-{machine}"
+    if name not in NODTOOL_SHA256:
+        sys.exit(f"no nodtool download is listed for {platform.system()} {platform.machine()}: put a nodtool "
+                 f"binary at {exe} (https://github.com/encounter/nod), or extract the disc to {DISC} yourself")
+    print(f"downloading nodtool ({name}) to {exe}")
+    with urllib.request.urlopen(NODTOOL_URL + name) as response:
+        data = response.read()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != NODTOOL_SHA256[name]:
+        sys.exit(f"the nodtool download does not match its recorded digest (sha256 {digest}); not installed")
+    TOOLS.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(data)
+    exe.chmod(0o755)
+    return exe
+
+
 def ensure_disc():
     dol = DISC / "sys" / "main.dol"
     if not dol.exists():
-        paths = tomllib.loads((ROOT / "local" / "paths.toml").read_text())
-        image = paths["gamecube"]["image"]
+        config = ROOT / "local" / "paths.toml"
+        if not config.exists():
+            sys.exit(f"{config} is missing: copy paths.example.toml there and set [gamecube] image to your disc image")
+        image = Path(tomllib.loads(config.read_text())["gamecube"]["image"]).expanduser()
+        if not image.exists():
+            sys.exit(f"the disc image named in {config} does not exist: {image}")
         print(f"extracting disc image to {DISC}")
-        run(TOOLS / "nodtool", "extract", "-q", image, DISC)
+        run(ensure_nodtool(), "extract", "-q", image, DISC)
     digest = hashlib.sha256(dol.read_bytes()).hexdigest()
     if digest != MAIN_DOL_SHA256:
         sys.exit(f"main.dol is not the GRHE41 v1.00 executable (sha256 {digest}); see docs/BINARY.md")

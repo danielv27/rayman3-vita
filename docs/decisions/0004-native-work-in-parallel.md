@@ -152,9 +152,10 @@ of 8,308. Tree walks and lookups, a record pool, a text scanner, more float work
   registers and padding bytes copied from dead stack.
 - **Left out:** the function that needs `g_single` (8013D6A8), for the next round.
 
-After the round (2026-12-16, main session, reviewed by a subagent like a batch): the 36
-float functions written before `g_single` were moved over to it, and 8013D6A8 was
-written with it: 775 of 8,308. Same gates as a merge; the whole-run comparison shows
+After the round (2026-12-16, main session, reviewed by a subagent like a batch): the 32
+float functions written before `g_single` that add, subtract, multiply or divide were
+moved over to it (four more only turn an integer into a float, which needs none), and
+8013D6A8 was written with it: 775 of 8,308. Same gates as a merge; the whole-run comparison shows
 the same instruction count and the same 105 bytes as before.
 
 ## The test inside a run (2026-12-15)

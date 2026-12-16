@@ -29,8 +29,13 @@ stays on the Mac.
 
 ## Build and run (macOS, work in progress)
 
-Needs the tools in `docs/TOOLCHAIN.md` and your disc image path in `local/paths.toml`
-(copy `paths.example.toml`).
+Needs your own disc image (GRHE41, NTSC-U, v1.00) with its path in `local/paths.toml`
+(copy `paths.example.toml` there), and CMake, Ninja, Python 3.11 or newer and git from
+Homebrew. The first `cmake` run downloads two tools into `local/tools/` (nodtool, to
+read the disc image, checked against its release digest; DolRecomp at a pinned commit)
+and extracts and recompiles your disc. A fresh copy was last built and tested this way
+on 2026-12-16. `docs/TOOLCHAIN.md` lists everything else (Dolphin for the oracle tests,
+which are skipped without it; VitaSDK for the Vita build).
 
 ```sh
 cmake -S . -B build -G Ninja   # also recompiles your main.dol into gen/
