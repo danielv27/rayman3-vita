@@ -58,10 +58,11 @@ recompiled original. This is the routine.
 which each of those functions is replaced by its recompiled original run in one piece
 (`build/rayman3 --atomic-natives`): the same functions, uninterruptible in both, taking
 their time from the caller's slice in both. Since 2026-12-15 the two keep the same
-clock: **with 1,479 functions both runs reach frame 8000 after the same number of
-instructions, and 133 bytes of memory differ** (and at frame 19000 of the second-map
-run, `--input tests/inputs/second_map_random.txt --frame 19000`: the same count, 271
-bytes). The tool walks the game's threads and says which differing areas are dead
+clock: **with 1,760 functions both runs reach frame 8000 after the same number of
+instructions, and 511 bytes of memory differ** (and at frame 19000 of the second-map
+run, `--input tests/inputs/second_map_random.txt --frame 19000`: the same count, 1,800
+bytes). A stand-in puts back in its caller's frame the return address the plain game
+saves there (run from native code, the original would save the call's end marker). The tool walks the game's threads and says which differing areas are dead
 stack or a waiting thread's saved scratch registers; 20 bytes are neither, in both
 runs, and are the ones listed below. What may differ, and nothing else:
 
@@ -73,7 +74,13 @@ runs, and are the ones listed below. What may differ, and nothing else:
   reference they are bytes a callee's frame left behind, the top of a return address
   or of a marker a function keeps in its frame). When a new function brings in such a
   byte, the native can write the word its original leaves in its frame (80190428 writes
-  its saved r31): find which word by writing the frame's words one at a time.
+  its saved r31): find which word by writing the frame's words one at a time. A native
+  that calls other functions may need its whole frame as the original has it, so that
+  the callees' frames, and what they leave, fall where the original's do (round 10:
+  80195C48 changed a run by 6,682 instructions until it built its 0x10-byte frame, with
+  r31 as the original has it during the calls; 800347B0 brought 30 bytes until it wrote
+  the four words its float conversion leaves in its frame). To find which native: the
+  `--native-range FIRST,COUNT` option, halving the range.
 
 Anything else is a fault to find: a different instruction count means some call took
 another time than the original (a wrong `g_charge` on a path no sample took), a
@@ -136,6 +143,13 @@ What the first thirty functions taught (the pilot of decision 0004):
 - **Returning a float.** A result that the original leaves by `lfs` or by single-precision
   arithmetic goes back with `g_set_fpr_single(1, value)`: this CPU keeps a second copy of
   a single in the register's other half, and the test compares both halves of f1.
+- **Float registers left behind** (since round 7, every one the original writes, not
+  only f1: code that runs later was found reading them). `lfs` and single-precision
+  arithmetic set both halves; `lfd`, `fmr`, `fctiwz` and double arithmetic set the first
+  half only, so a register that `lfs` loaded and `fctiwz` then rewrote keeps the loaded
+  single in its second half: `g_set_fpr_single(N, loaded)` first, then
+  `g_set_fpr(N, result)` (`Float70ToHalf_80116BB4`). A value loaded from memory is
+  widened bit-exactly (a signalling NaN stays signalling), never by a plain cast.
 - **What the test compares.** r3 only for `INT`, f1 only for `FLOAT`. "up to 0 bytes"
   in a result line means the function wrote no memory and passed on its return value.
 - **What the test does not tell.** Which branches the sampled calls took. The instruction
@@ -187,6 +201,23 @@ original" and path lengths for such a function include the callee's time.
   and put r1 back on every path (`Vec3TimesMatrix3x3_Safe_800778A8`).
 - **A jump to another function at the end** (`b` instead of `bl`, a tail call) is a call
   whose result is returned as it comes.
+- **An argument on the stack.** A callee may read from its caller's frame (`8002CA7C`
+  reads a byte at its r1 + 0x1B, inside the caller's frame): write it at the original's
+  address and give the callee r1 as the original has it, as for a temporary.
+- **No callee that can switch threads.** `g_call` runs the callee to its return with no
+  interrupt taken; a thread switch inside it would leave the native caller running on
+  another thread's registers, and returning into it from another nested call. Every
+  switch the game's OS makes outside an interrupt goes through `800C49C0` (reached from
+  OSSleepThread, OSWakeupThread, the semaphore and mutex functions, VIWaitForRetrace,
+  GXDrawDone). `tools/g_call_check.py` follows each `g_call` target's direct calls: a
+  native whose callee reaches `800C49C0` (`switch`), or reaches a call through a pointer
+  so that it cannot be ruled out (`pointer`), is not listed in `natives.def`; its code
+  stays, with a `NOT LISTED` comment that says why. The check runs at every merge and
+  fails if a listed native has such a call. Round 10 held back 51 functions this way;
+  they can come back once guest threads have host stacks of their own.
+- **Which branch a call took** cannot be read from the path lengths when they include a
+  callee's time. While working, a temporary `fprintf(stderr, ...)` in the native (removed
+  before the commit) shows it.
 
 ## Writing a batch
 
@@ -223,7 +254,10 @@ For a subagent given a list of functions (`build/batch.txt` in its working copy)
   file in the scratch folder the brief names, and read all of it.
 - A function that is never called in the run, or shows nothing (try other frame ranges
   with `--from-frame`/`--to-frame`), or still fails after three real attempts, is taken
-  out again (no line in `natives.def`, no code) and reported. The test is never
+  out again (no line in `natives.def`, no code) and reported. So is one whose every
+  call reaches hardware ("every sampled call reaches hardware registers"), and one whose
+  compared calls all do nothing while the others were not compared (the result line
+  says how many calls reached hardware and were not compared). The test is never
   loosened or bypassed.
 - At the end: one more test of everything, the output kept; one commit on the batch's
   branch (`git add src/native && git commit`), not pushed, not merged.

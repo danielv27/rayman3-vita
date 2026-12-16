@@ -16,8 +16,9 @@ For every `g_call(0x...)` in src/native/*.c this walks the original code's direc
            (bctrl/blrl), so it cannot be ruled out (the first such function is printed);
   ok       neither;
 and lists, as `variable`, calls whose target is chosen at run time.
-Computed jumps (bctr) are taken to be switch tables inside a function. Exit status 1 if
-any call is `switch`; `pointer` calls are listed for a person to judge (docs/NATIVE.md).
+Computed jumps (bctr) are taken to be switch tables inside a function. A native is only
+merged when none of its calls is `switch` or `pointer` (docs/NATIVE.md); the exit status
+is 1 if a native listed in natives.def has one, or if a `variable` call is left.
 """
 
 import argparse
@@ -94,6 +95,19 @@ def main():
         return "ok", f"{len(parent)} functions below"
 
     files = [pathlib.Path(f) for f in args.files] or sorted((ROOT / "src" / "native").glob("*.c"))
+
+    def listed_owner(path, text, function, depth=0):
+        """Whether a native listed in the natives.def beside path runs this function: it is
+        one (its name ends in its address), or a listed one in the file calls it."""
+        listed = {m.upper() for m in re.findall(r"NATIVE\(0x([0-9A-Fa-f]{8})", (path.parent / "natives.def").read_text())}
+        m = re.search(r"_([0-9A-F]{8})$", function or "")
+        if m:
+            return m.group(1) in listed
+        if depth > 3:
+            return True
+        callers = re.findall(r"^\w[\w\s\*]*?\b(\w+)\s*\([^;]*\)\s*\{(?:(?!^\w).)*?\b" + re.escape(function or "?") + r"\(",
+                             text, re.M | re.S)
+        return not callers or any(listed_owner(path, text, c, depth + 1) for c in set(callers) if c != function)
     sites = collections.defaultdict(list)
     variable = []
     for path in files:
@@ -121,7 +135,7 @@ def main():
                     found = named.get(re.sub(r"\[.*", "", argument.strip()), [])
                 site = f"{path.resolve().relative_to(ROOT)}:{number} ({function})"
                 if found:
-                    sites[int(found[-1], 16)].append(site)
+                    sites[int(found[-1], 16)].append((site, listed_owner(path, text, function)))
                 else:
                     helpers[function] = site
         # A helper that passes its argument on to g_call: the addresses its callers give it.
@@ -140,23 +154,24 @@ def main():
                     where = f"{path.resolve().relative_to(ROOT)}:{number} ({owner}, through {helper})"
                     if found:
                         for address in found:
-                            sites[int(address, 16)].append(where)
+                            sites[int(address, 16)].append((where, listed_owner(path, text, owner)))
                     else:
                         variable.append(f"{where}: {helper}({argument.strip()})")
             if not used:
                 variable.append(f"{helper_site}: g_call of a parameter, and no call of {helper} found")
 
-    switching = 0
+    failing = 0
     for target in sorted(sites):
         verdict, detail = check(target)
-        switching += verdict == "switch"
         label = f"{target:08X}" + (f" {names[target]}" if target in names else "")
         print(f"{verdict:8} {label}: {detail}")
-        for site in sites[target]:
-            print(f"           called at {site}")
+        for site, listed in sites[target]:
+            print(f"           called at {site}" + ("" if listed else ", not listed in natives.def"))
+            failing += listed and verdict != "ok"
     for site in variable:
         print(f"variable {site}: the target is chosen at run time; check what is passed by hand")
-    return 1 if switching else 0
+    print(f"{failing} calls by listed natives can switch threads or call through a pointer")
+    return 1 if failing or variable else 0
 
 
 if __name__ == "__main__":

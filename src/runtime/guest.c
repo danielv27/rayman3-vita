@@ -1319,7 +1319,15 @@ static void need_float_registers(void) {
 // taken until it returns. A run with native functions is compared with such a run
 // (tools/native_run_diff.py): then the two take every interrupt at the same moment, and
 // what differs is the functions' doing, not the timing.
-void r3_atomic_original(void) { call_guest(native_entry, true); }
+// The original saves its link register in its caller's frame (sp + 4); run from here
+// it saves call_guest's end marker, so the return address it would have saved, the one
+// the plain game has there, is put back (as the differential test does for its own run).
+void r3_atomic_original(void) {
+    uint32_t sp = cpu.gpr[1], lr = cpu.lr;
+    call_guest(native_entry, true);
+    if (g_read32(sp + 4) == CALL_SENTINEL)
+        g_write32(sp + 4, lr);
+}
 void g_charge(unsigned n) { cpu.downcount -= n; }
 void g_call_original(uint32_t addr) { call_guest(addr, true); }
 

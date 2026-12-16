@@ -232,6 +232,39 @@ Merged in two steps: ten batches (1,422), then the last two: 1,479 of 8,308, fro
 - 80190428, held back in round 8, is listed: its original saves r31 in its frame and
   the game later copies a byte of that word; the native writes the saved word too.
 
+## Round 10 (2026-12-16)
+
+Twelve writers on Opus with 30 functions each, reviews on Opus. For the first time a
+third of each batch calls game functions that are not native (`g_call`): the functions
+that call nothing new are running out (236 were left). 332 written, 281 merged: 1,760
+of 8,308, from 1,479.
+
+- **Held back: 51 functions whose callee can switch threads.** Reviews of batches a, k
+  and l found wrappers of the OS's mutex and semaphore functions, and callees that reach
+  them several calls down. `g_call` runs a callee to its return with no interrupt taken;
+  a thread switch inside it would leave the native caller on another thread's registers
+  (`src/guest/guest.h` forbade it; nothing checked it). `tools/g_call_check.py` now
+  follows every `g_call` target's direct calls to the OS's thread switch (800C49C0) or
+  to a call through a pointer, and the merge fails if a listed native has one. 34 call
+  targets of this round did; the functions that call them stay in the source, not
+  listed, until guest threads get host stacks of their own.
+- **Left out by the writers (28):** calls that all reach hardware (the test cannot
+  compare them), calls that do nothing, and seven whose stores at start-up the test did
+  not compare: the test took the 64 KB below the stack pointer as dead, and at start-up
+  that reached into `.bss`. It now stops at the end of the running thread's stack (or
+  of the first stack, before the OS has threads), and its result line counts the calls
+  it could not compare.
+- **The whole-run comparison found two faults the test cannot see.** With all of the
+  round in, the game took 6,682 more instructions by frame 8000: 80195C48 did not build
+  its frame, so its callees' frames, and what they leave in the stack, fell elsewhere,
+  and game code later read one of those words. 800347B0 left 30 bytes of game data
+  different: its original's float conversion leaves four words in its frame that the
+  game later copies. Both now build their frames as the originals do. The stand-ins of
+  the reference run now put back the return address the plain game saves in the
+  caller's frame.
+- **Reviews:** one charge fault on a path no call took (8015A618, held back in any case),
+  comment corrections; no other behaviour fault.
+
 ## The test inside a run (2026-12-15)
 
 Round 2 ran three times slower than round 1: five writers testing at once kept the Mac
