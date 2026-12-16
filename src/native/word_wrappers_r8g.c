@@ -253,12 +253,13 @@ void ReadWordPlus4_8018FCC8(void) {
 // class tables; 80190574 calls this on 0x1C bytes it has just got and then calls
 // through the table); a guess. Callers: 801905B4, 80190640, 80190708, 80190764,
 // 80191E6C. Time: 6 before the call, 17 after.
-// NOT LISTED in natives.def (2026-12-16): it passes its test on every call and reads right,
-// but with it installed the whole-run comparison shows one byte more (805D6CBD: 80 in
-// the reference, 00 here). The function does not write there. Probably a padding byte
-// that later code copies out of the stack frame this function does not make; not shown.
+// The original saves r31 in its frame, at the caller's stack pointer - 4, and the game
+// later copies a byte of that dead word into data (805D6CBD): the whole-run comparison
+// showed the byte, and writing the saved word here too removes it (2026-12-16; of the
+// frame's three writes, only this one matters). The test does not compare dead stack.
 void Object1C_Start_80190428(void) {
     uint32_t p = G_ARG(0);
+    g_write32(g_gpr(1) - 4, g_gpr(31));
     g_charge(6);
     g_call(SET_WORD_80236E68_80190480);
     g_charge(17);

@@ -188,8 +188,9 @@ that was about to expire; reviews on Fable and Opus): 240 listed, 234 merged, 1,
   (80040B70, 8007C5A4, 80132104, 80135510, 801552D8).
 - **Held back at the merge (1):** 80190428 passes its test on every call and two
   readings, but with it installed the whole-run comparison shows one byte more
-  (805D6CBD). The function does not write there; probably a padding byte copied from a
-  stack frame it does not make. Not shown, so not listed.
+  (805D6CBD). Found the same day: the original saves r31 in its stack frame, and later
+  game code copies a byte of that dead word into data. The native now writes the saved
+  word too, and is listed (1,134).
 - **Float registers:** after round 7's finding, writers leave every float register a
   function touches as the original leaves it, and reviewers check it register by
   register. The whole-run comparison shows nothing new from this round's 30 float

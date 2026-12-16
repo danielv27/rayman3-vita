@@ -68,7 +68,9 @@ runs, and are the ones listed below. What may differ, and nothing else:
 - a byte the game itself copies out of such dead stack: it stores small records with
   padding it never set (single bytes at 803B5999, 803B61B5 and 803B6215; in the
   reference they are bytes a callee's frame left behind, the top of a return address
-  or of a marker a function keeps in its frame).
+  or of a marker a function keeps in its frame). When a new function brings in such a
+  byte, the native can write the word its original leaves in its frame (80190428 writes
+  its saved r31): find which word by writing the frame's words one at a time.
 
 Anything else is a fault to find: a different instruction count means some call took
 another time than the original (a wrong `g_charge` on a path no sample took), a
