@@ -58,9 +58,9 @@ recompiled original. This is the routine.
 which each of those functions is replaced by its recompiled original run in one piece
 (`build/rayman3 --atomic-natives`): the same functions, uninterruptible in both, taking
 their time from the caller's slice in both. Since 2026-12-15 the two keep the same
-clock: **with 1,133 functions both runs reach frame 8000 after the same number of
+clock: **with 1,479 functions both runs reach frame 8000 after the same number of
 instructions, and 133 bytes of memory differ** (and at frame 19000 of the second-map
-run, `--input tests/inputs/second_map_random.txt --frame 19000`: the same count, 236
+run, `--input tests/inputs/second_map_random.txt --frame 19000`: the same count, 271
 bytes). The tool walks the game's threads and says which differing areas are dead
 stack or a waiting thread's saved scratch registers; 20 bytes are neither, in both
 runs, and are the ones listed below. What may differ, and nothing else:

@@ -209,11 +209,11 @@ that was about to expire; reviews on Fable and Opus): 240 listed, 234 merged, 1,
 
 Twelve writers on Opus with 30 functions each (Fable agents avoided at Daniel's
 request), reviews on Opus, two Opus agents steering the game for recorded play.
-Merged in two steps; the first holds ten batches: 1,422 of 8,308.
+Merged in two steps: ten batches (1,422), then the last two: 1,479 of 8,308, from 1,134.
 
 - **Left out:** functions whose calls do nothing (a list always empty, a value always
   set), and five addresses that are case blocks of a jump-table switch, not functions
-  (80134978, 80134A00, 80134A30, 801B617C, 801B623C; three more in the second step).
+  (80134978, 80134A00, 80134A30, 801B617C, 801B623C, 80134990, 801349A0, 80134A20).
   Case blocks listed in rounds 7 and 8 (80134980, 80134988, 80134998, 801349E0,
   801349F0, 80134A38, 80134A4C) behave right and stay listed for now.
 - **A gap in the test tool, found by the merge:** three functions merged in earlier
@@ -221,7 +221,7 @@ Merged in two steps; the first holds ten batches: 1,422 of 8,308.
   this round and are called so rarely that every call is compared, and calls made
   inside a comparison are not sampled. `tools/difftest.py` now tests such functions
   again with nothing else under test (repeated: one was two callers deep).
-- **Reviews:** no behaviour fault in the first ten batches. In batch c a reviewer
+- **Reviews:** no behaviour fault in eleven of the twelve batches. In batch c a reviewer
   found 80116BB4 leaving the second half of f0 wrong (the test does not compare it);
   fixed before its merge.
 - **Recorded play:** six runs became nine (the title menu's Options, the pause menu
