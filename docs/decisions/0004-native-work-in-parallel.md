@@ -158,6 +158,26 @@ moved over to it (four more only turn an integer into a float, which needs none)
 8013D6A8 was written with it: 775 of 8,308. Same gates as a merge; the whole-run comparison shows
 the same instruction count and the same 105 bytes as before.
 
+## Round 7 (2026-12-16)
+
+Five writers, 125 functions listed, 124 merged (one left out: every call of it in the
+runs sees an empty list): 899 of 8,308. Small readers and writers of fields, list and
+tree helpers, a record compactor, a number-in-a-range routine.
+
+- **No reviewer found a fault, and the whole-run comparison found one.** A function
+  that fills a table entry with four floats passed its test on every call, and passed
+  review; with it in, 32 entries of another table differed at frame 8000. Code that
+  runs later reads a float register the function leaves behind, which neither the
+  test nor a reading of the function can show. Found by halving `--native-range`;
+  the function now leaves f0 to f5 as the original does.
+- **Three recorded runs instead of one** (same day, before the merge): the functions
+  are tested in each, 4,938 functions are called in them against 4,501, and the
+  whole-run comparison is made in two of them.
+- **The comparison names what it finds:** `tools/native_run_diff.py` walks the game's
+  threads and marks dead stack and saved scratch registers, so the bytes left over
+  (20, the same in both runs) are the ones to look at.
+- A reviewer's note on the order of two reads in one function was applied.
+
 ## The test inside a run (2026-12-15)
 
 Round 2 ran three times slower than round 1: five writers testing at once kept the Mac

@@ -22,6 +22,7 @@ Usage: tools/native_run_diff.py [--frame N] [--build BINARY] [--input SCRIPT]
 """
 import argparse
 import concurrent.futures
+import struct
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,31 @@ def run(build, script, frame, native, folder, native_range=None, atomic=False):
         "--input", script, "--frames", str(frame + 200), "--capture", GAM_FRAME, folder, "1", "--capture-from", str(frame)]
     subprocess.run(command, capture_output=True, cwd=ROOT, check=True)
     return state.read(next(Path(folder).glob("*.r3st")))
+
+
+def threads(ram, current_sp):
+    """Memory that may differ without meaning anything, from the game's threads (the SDK's
+    thread records, linked from 800000DC): -> [(first offset, end offset, what it is)].
+    For a thread that is not running: its stack below the stack pointer saved with it,
+    and the registers saved with it that a function may change freely (r0, r3-r12, the
+    condition register, link and count registers, f0-f13 with their second halves, the
+    float status). The running thread's saved registers are stale, and all of them may
+    differ."""
+    word = lambda offset: struct.unpack_from(">I", ram, offset)[0]
+    found, thread = [], word(0xDC)
+    while RAM_BASE <= thread < RAM_BASE + len(ram) - 0x310 and len(found) < 400:
+        t = thread - RAM_BASE
+        saved_sp, stack_end = word(t + 4) - RAM_BASE, word(t + 0x308) - RAM_BASE
+        name = f"thread {thread:08X}"
+        if stack_end <= current_sp < word(t + 0x304) - RAM_BASE:  # the running thread
+            found.append((stack_end, current_sp, "below the stack pointer"))
+            found.append((t, t + 0x2C8, f"stale saved registers of the running {name}"))
+        else:
+            found.append((stack_end, saved_sp, f"dead stack of {name}"))
+            for lo, hi in ((0, 4), (0xC, 0x34), (0x80, 0x90), (0x90, 0x100), (0x190, 0x198), (0x1C8, 0x238)):
+                found.append((t + lo, t + hi, f"scratch registers saved with {name}"))
+        thread = word(t + 0x2FC)
+    return found
 
 
 def main():
@@ -70,17 +96,20 @@ def main():
         else:
             print(f"  {name}: {a:08X} with natives, {b:08X} without" if isinstance(a, int) else f"  {name}: {a} / {b}")
     sp = regs_b["gpr"][1] - RAM_BASE
-    areas = []  # [first, last, bytes]
+    dead = [(sp - 0x10000, sp, "below the stack pointer")] + threads(ram_b, sp)
+    areas = []  # [first, last, bytes, what it is or None]
     for i in (i for i in range(len(ram_a)) if ram_a[i] != ram_b[i]):
-        if areas and i - areas[-1][1] <= 256:
+        what = next((label for lo, hi, label in dead if lo <= i < hi), None)
+        if areas and i - areas[-1][1] <= 256 and areas[-1][3] == what:
             areas[-1][1], areas[-1][2] = i, areas[-1][2] + 1
         else:
-            areas.append([i, i, 1])
-    total = sum(n for _, _, n in areas)
-    below = sum(n for lo, hi, n in areas if sp - 0x10000 <= lo < sp)
-    print(f"memory: {total} bytes differ in {len(areas)} areas; {below} of them in the 64 KB below the stack pointer ({RAM_BASE + sp:08X})")
-    for lo, hi, n in areas[:60]:
-        print(f"  {RAM_BASE + lo:08X}-{RAM_BASE + hi:08X}  {n} bytes{'  (below the stack pointer)' if sp - 0x10000 <= lo < sp else ''}")
+            areas.append([i, i, 1, what])
+    total = sum(n for _, _, n, _ in areas)
+    explained = sum(n for _, _, n, what in areas if what)
+    print(f"memory: {total} bytes differ in {len(areas)} areas; {explained} of them are dead stack or a thread's saved scratch "
+          f"registers, {total - explained} are not (stack pointer {RAM_BASE + sp:08X})")
+    for lo, hi, n, what in areas[:60]:
+        print(f"  {RAM_BASE + lo:08X}-{RAM_BASE + hi:08X}  {n} bytes{f'  ({what})' if what else ''}")
     if len(areas) > 60:
         print(f"  ... and {len(areas) - 60} more areas")
 

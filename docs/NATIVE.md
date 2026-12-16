@@ -55,8 +55,12 @@ recompiled original. This is the routine.
 which each of those functions is replaced by its recompiled original run in one piece
 (`build/rayman3 --atomic-natives`): the same functions, uninterruptible in both, taking
 their time from the caller's slice in both. Since 2026-12-15 the two keep the same
-clock: **with 775 functions both runs reach frame 8000 after the same number of
-instructions, and 105 bytes of memory differ.** What may differ, and nothing else:
+clock: **with 899 functions both runs reach frame 8000 after the same number of
+instructions, and 118 bytes of memory differ** (and at frame 19000 of the second-map
+run, `--input tests/inputs/second_map_random.txt --frame 19000`: the same count, 208
+bytes). The tool walks the game's threads and says which differing areas are dead
+stack or a waiting thread's saved scratch registers; 20 bytes are neither, in both
+runs, and are the ones listed below. What may differ, and nothing else:
 
 - the stack below the stack pointer, and frames on other threads' stacks (native code
   makes no frames);
@@ -68,7 +72,10 @@ instructions, and 105 bytes of memory differ.** What may differ, and nothing els
 
 Anything else is a fault to find: a different instruction count means some call took
 another time than the original (a wrong `g_charge` on a path no sample took), a
-difference in game data means a wrong value. To find it:
+difference in game data means a wrong value. It need not be a value the function
+writes: in round 7 a function's test passed on every call, and 32 table entries
+elsewhere differed, because code that runs later reads a float register this function
+happens to leave behind (see "Known limits", scratch registers). To find it:
 
 - `--native-range FIRST,COUNT` installs only part of `natives.def`: halve the range
   until one function brings the difference in, then halve the other side to find
@@ -370,6 +377,13 @@ What a native function is not held to, as of 2026-12-15 (each was raised by a re
   the product is exact in double (two singles), the reference's result can be had
   without a fused instruction: a double add, the correction at a halfway point, one
   rounding.
+- **Scratch registers.** A function may change r0, r3 to r12, f0 to f13 and the
+  condition, link and count registers freely, and native code does not leave in them
+  what the original leaves (beyond the result). The game's compiler never reads them
+  after a call, with one known exception so far: after `801638EC` something reads a
+  float register it left, so that function sets f0 to f5 as the original does. The
+  differential test does not compare these registers; the whole-run comparison shows
+  the consequence when there is one.
 - **Paths the recorded runs never take.** A function is merged when the calls the runs
   do make all agree and a reviewer has read every other path against the original.
   A function whose calls in the run do nothing at all (a list that is always empty, a
