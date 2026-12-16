@@ -16,16 +16,19 @@ write careful C can take some.
    and from permissively licensed projects (credit them). Nothing from leaked source or
    internal tools, and nothing you are not sure of the origin of.
 3. **Nothing is merged on its author's word.** A native function is merged when it
-   passes its differential test (same result, same memory writes in the same order,
-   same game time as the original) and a second person has read every path of it
+   passes its differential test (same result, same memory writes, same game time as
+   the original) and a second person has read every path of it
    against the original. `docs/NATIVE.md` is the whole procedure.
 
 ## Writing a function
 
 1. Build (`README.md`), then read `docs/NATIVE.md` from the top: the routine, "Getting
    a function exact" and "Known limits".
-2. Pick functions: `local/venv/bin/python tools/native_candidates.py` lists the ones
-   that can be written and tested today, most-called first. Say in an issue which
+2. Pick functions. The tools that read the original need a disassembler library, once:
+   `python3 -m venv local/venv && local/venv/bin/pip install capstone`. Then
+   `local/venv/bin/python tools/native_candidates.py` lists the functions that can be
+   written and tested today, most-called first, and
+   `local/venv/bin/python tools/disasm.py ADDRESS` prints one. Say in an issue which
    addresses you are taking, so two people do not write the same ones.
 3. Write them in new files under `src/native/`, add their lines to
    `src/native/natives.def`, and test: `python3 tools/difftest.py Name1 Name2 ...`
