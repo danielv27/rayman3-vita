@@ -47,6 +47,7 @@ file(GLOB NATIVE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/native/*.c)
 add_executable(rayman3
     src/main.c
     src/runtime/guest.c
+    src/runtime/hoststack.c
     src/runtime/machine.c
     src/runtime/disc.c
     src/runtime/audio_hw.c

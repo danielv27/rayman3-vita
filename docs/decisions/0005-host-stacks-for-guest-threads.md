@@ -1,0 +1,88 @@
+# 0005: A native function may be left in the middle: host stacks for the game's threads
+
+- **Status:** in use since 2026-12-20. Daniel approved the task that day ("the piece
+  that lets native code pause and hand over to another thread"); the design below is
+  Claude's.
+- **Date:** 2026-12-20
+- **Decides:** what happens when a native function calls a game function that makes
+  its thread sleep or switches to another thread. Until now such a native function
+  could not be used (`docs/ROADMAP.md`, "What M2 needs besides writing functions").
+
+## The problem
+
+The recompiled game keeps nothing on the Mac's stack between two slices of running, so
+the game's OS can switch threads freely. A native function is C code: while it waits
+for a function it called (`g_call`), its own frame, and the loop running the callee,
+sit on the Mac's stack. If the game switched threads there, the next thread ran on top
+of them, and no interrupt was delivered to wake anybody. So `tools/g_call_check.py`
+kept every native function with such a callee out: 51 written ones in round 10, and
+1,241 of the 1,662 candidates screened before round 11.
+
+## Decision
+
+1. **A native function stays one piece of the game's time for its own thread.** No
+   interrupt is taken while it runs, whatever it calls. That is unchanged, and it is
+   what lets a run with native functions be compared exactly with a run of their
+   originals (`tools/native_run_diff.py`).
+2. **When its thread leaves inside a callee, the game runs on as usual.** If the thread
+   sleeps and nothing else is ready, the OS's idle loop runs in the same loop that ran
+   the callee, with the machine moving and interrupts delivered, until the OS loads the
+   thread again. If the OS loads another thread, that one runs on another host stack:
+   the stack its own open calls are on, or a spare one in a main loop. When the first
+   thread is loaded again the host goes back to its stack, and the native function goes
+   on from where it was.
+3. **Host stacks are made when needed, not one per thread.** A thread that leaves with
+   no call from native code open needs nothing kept, so any main loop can run it. In
+   the recorded runs one extra stack is enough.
+4. **The change of mode and of stack happens at two functions of the game's OS, on
+   entry**: the one that names the current context (the OS calls it first thing when
+   the running thread changes) and the one that loads a context. The slice of running
+   ends there. So it falls at the same instruction, at the same moment on the clock,
+   in the run with native functions and in the run of their originals.
+5. **Stacks are switched with the C library's context functions** (`getcontext`,
+   `makecontext`, `swapcontext`; `src/runtime/hoststack.c`). All host stacks belong to
+   the program's one thread, so the window and the renderer are not affected.
+6. **The differential test compares a call only if its thread stays.** A sampled call
+   in which the thread leaves runs once, as the original, and is counted as not
+   compared. The whole-run comparison covers those calls.
+
+## Why this way
+
+- **Measured first.** In the nine recorded runs the scheduler loads the thread it has
+  just left three to eight times a frame, and goes from one thread to another about 30
+  times in 1,000 frames. The first case needs no second stack at all, only the loop to
+  let the machine run. So the common case costs nothing, and the rare one a switch of
+  about a third of a microsecond.
+- **Threads of the Mac's own, one per game thread, were the alternative.** They would
+  move the game's main thread off the program's main thread, which the window and
+  OpenGL are tied to, and every hand-over would need locking. One thread with several
+  stacks has neither problem.
+- **The Vita is not served by this code, and does not need to be.** It runs no
+  recompiled code (decision 0002). There, at M3, a game thread becomes a thread of the
+  Vita's own.
+
+## What it does not do
+
+- **Interrupts are still not taken while a native function's thread runs.** A function
+  high in the call tree holds them back from one wait to the next. Taking them at the
+  calls a native function makes, at the same calls in the reference run, is the next
+  piece; the host stacks make it safe.
+- **A function that waits in every call cannot pass the differential test yet**, and so
+  is not listed (rule 4). The test needs to compare the part before the wait.
+- **A thread that ends, or is started again, with calls from native code open** leaves
+  those calls unfinished, as it leaves the original's. Their host stack is not used
+  again (1 MB of address space each; it has not happened in a recorded run).
+
+## How it was checked (2026-12-20)
+
+- With the 2,032 native functions as they were, nothing of the new code runs: the old
+  and the new build give the same whole-run comparison at frame 8000, byte for byte
+  (64,866,582,848 instructions in both runs).
+- With two of the held-back functions listed (80010BC0 and 80010E80, which signal a
+  semaphore and so switch to a waiting thread) and a third written for the purpose
+  (80154728, which waits for the retrace), a run with them native and a run of their
+  originals log the same thread events at the same clock values, reach frames 2500,
+  8000 and 19000 (second map) after the same number of instructions, and differ in the
+  same bytes as before.
+- The differential test compared 400 and 227 calls of the first two, and set aside the
+  one call in which the thread gave way.

@@ -321,7 +321,10 @@
 800C05E4 __OSCacheInit              # OS; Dolphin signature, 244 bytes
 800C06D8 __OSLoadFPUContext         # OS; Dolphin signature, 292 bytes
 800C07FC __OSSaveFPUContext         # OS; Dolphin signature, 296 bytes
+800C092C OSSetCurrentContext        # OS; code: stores its argument at 800000D4 and, as a physical address, at 800000C0; sets or clears the float-unit bit by the context at 800000D8
+800C0988 OSGetCurrentContext        # OS; code: returns the word at 800000D4
 800C0994 OSSaveContext              # OS; Dolphin signature, 128 bytes
+800C0A14 OSLoadContext              # OS; code: loads every register from the context and returns to its saved address with rfi; counterpart of OSSaveContext
 800C0AF4 OSClearContext             # OS; Dolphin signature, 36 bytes
 800C0BD4 OSDumpContext              # OS; Dolphin signature, 680 bytes
 800C0E7C OSSwitchFPUContext         # OS; traced: registered for exception 7 (FP unavailable)

@@ -44,6 +44,10 @@ recompiled original. This is the routine.
    game then goes on with the original's outcome, so testing does not change the run
    (checked: the state at frame 8000 is the same byte for byte with and without it). A write that stores the value
    already there still counts: writes are recorded, not inferred from what changed.
+   For a function that calls others, add `--stack`: the test then also compares what is
+   written to the stack below the caller's stack pointer, which is the function's own
+   frame and its callees' frames ("The stack frame", below). A function that calls
+   others is not merged without it.
 6. **Count it:** `python3 tools/difftest.py --write-progress` rewrites
    `docs/PROGRESS.md` when every function passes. `ctest` runs the same tests with fewer samples
    (`native_functions`).
@@ -68,6 +72,10 @@ runs, and are the ones listed below. What may differ, and nothing else:
 
 - the stack below the stack pointer, and frames on other threads' stacks (native code
   makes no frames);
+- the end marker of a call that is open at the compared moment (a thread that is asleep
+  inside a native function): `g_call` runs the callee with a marker as its return
+  address, the stand-in is itself run with one, so each run has the marker where the
+  other has a return address. The tool names these words;
 - scratch registers saved with a thread (a byte of a condition register, f1);
 - a byte the game itself copies out of such dead stack: it stores small records with
   padding it never set (single bytes at 803B5999, 803B61B5 and 803B6215; in the
@@ -114,7 +122,11 @@ What it took to make the comparison exact (each was first a difference that look
 a fault): calls made by native functions run inside the caller's slice
 (`call_guest_inside`); the OS's float-register trap is taken by native code where the
 original takes it (`need_float_registers`, on entry of every native function whose
-original has a float instruction, and before any float register is read or set).
+original has a float instruction, and before any float register is read or set); a
+thread that sleeps or is switched away from inside a native function leaves, and comes
+back, at the same instruction and the same moment on the clock in both runs (the slice
+ends at the OS function where it leaves and at the one that loads it again:
+`src/runtime/guest.c`, "Host stacks").
 
 ## Getting a function exact
 
@@ -211,30 +223,76 @@ original" and path lengths for such a function include the callee's time.
   original writes into its frame; r1 and the registers are put back on every path
   (`StoreWordBehindViaHelpers_80195C48`). The callees' frames, and what they leave in
   the stack below, then fall where the original's do, and game code does read such
-  words ("Reading the whole-run comparison"). The test does not see the frame; the
-  whole-run comparison does. A temporary in the frame whose address goes to a callee is
-  written at the original's address in the same way
+  words ("Reading the whole-run comparison"). `tools/difftest.py --stack` tests it
+  (since 2026-12-20): for a function whose original has a call in it, nothing below the
+  stack pointer is left out of the comparison, nor the link-register slot, so a missing
+  back chain, a register saved in the wrong slot or holding the wrong value during a
+  call, or a callee's frame at another address, all fail ("N bytes the original wrote,
+  native did not", with the address). A temporary in the frame whose address goes to a
+  callee is written at the original's address in the same way
   (`Vec3TimesMatrix3x3_Safe_800778A8`).
+  Two things `--stack` shows that are not the frame itself. A callee saves its return
+  address in this function's frame; `g_call` puts there what the original has, the
+  address after its `bl`, found by searching the original's code. Where the original
+  calls one function from two places on different paths, the search takes the first:
+  say which with `g_call_from(ADDRESS, SITE)`, SITE being the address of the `bl` (a
+  single differing byte at the frame + 7 is this; `ThroughTemporaryIfAliased_80077F68`).
+  And a callee that saves the whole condition register saves the fields this function's
+  own compares set, which native code does not set: none has been met yet.
+  **The functions written before round 11 do not pass `--stack`**: 498 of rounds 3 to
+  10 that call others, over the nine recorded runs (2026-12-20). Of round 11's 250,
+  written to the rule but never tested on it, four fail, all for the two-places reason
+  (`g_call_from`). The older ones pass the test without `--stack`, and the whole-run
+  comparison at its two usual frames; but the leftovers are real: at frame 7000 of the
+  pause-menu run, a temporary's address that the game writes into a display list as an
+  ambient colour (a mistake of the game's own: it passes the colour's address where the
+  colour is wanted) differs between the two runs, because
+  `Vec3TimesMatrix4x4Point_Safe_80077764` and `Vec3TimesMatrix4x4Point_800777B0` leave
+  the stack below them as it was. Giving the older functions their frames is round 12;
+  `--stack` becomes the default when they have them.
 - **A jump to another function at the end** (`b` instead of `bl`, a tail call) is a call
   whose result is returned as it comes.
 - **An argument on the stack.** A callee may read from its caller's frame (`8002CA7C`
   reads a byte at its r1 + 0x1B, inside the caller's frame): write it at the original's
   address and give the callee r1 as the original has it, as for a temporary.
-- **No callee that can switch threads.** `g_call` runs the callee to its return with no
-  interrupt taken; a thread switch inside it would leave the native caller running on
-  another thread's registers, and returning into it from another nested call. Every
-  switch the game's OS makes outside an interrupt goes through `800C49C0` (reached from
-  OSSleepThread, OSWakeupThread, the semaphore and mutex functions, VIWaitForRetrace,
-  GXDrawDone). `tools/g_call_check.py` follows each `g_call` target's direct calls: a
-  native whose callee reaches `800C49C0` (`switch`), or reaches a call through a pointer
-  so that it cannot be ruled out (`pointer`), is not listed in `natives.def`; its code
-  stays, with a `NOT LISTED` comment that says why. The check runs at every merge and
-  fails if a listed native has such a call. Round 10 held back 51 functions this way;
-  they can come back once guest threads have host stacks of their own. The check reads
-  the source a line at a time: give `g_call` an address or a named constant, on one
-  line; a target passed through a helper's parameter, a struct field or a call that
-  spans two lines is reported as `variable` (and a call inside a helper may be listed
-  under the wrong function's name).
+- **A callee that makes the thread sleep, or switches to another** (allowed since
+  2026-12-20; until then such a native was written and kept unlisted). `g_call` runs the
+  callee to its return with no interrupt taken. Every switch the game's OS makes outside
+  an interrupt goes through `800C49C0` (reached from OSSleepThread, OSWakeupThread, the
+  semaphore and mutex functions, VIWaitForRetrace, GXDrawDone). When the calling thread
+  leaves there, the run loop lets the machine and the other threads run, interrupts and
+  all, on a host stack of their own where they need one, and the call returns when the
+  thread is running again and the callee has finished (`src/runtime/guest.c`, "Host
+  stacks"; `build/rayman3 --log-threads` logs each time it happens). The native function
+  looks the same as any other, but two rules that were about the comparison now decide
+  what the game does:
+  - **the frame, exactly as the original has it** (above). While the thread is away its
+    stack is live: the OS has saved its stack pointer, the idle loop and interrupt
+    handlers run right below it, and the whole-run comparison sees every word;
+  - **each block's time charged before the call that ends it**, never added up at the
+    end: the other threads and the machine read the clock while this one is away.
+
+  The differential test cannot run such a call twice (other threads run in it, and the
+  machine moves). A sampled call in which the thread leaves is run once, as the
+  original, and counted: "in N more calls the thread slept or gave way to another, and
+  they were not compared". The function's other calls are compared as usual. A function
+  whose thread leaves in every sampled call fails ("not comparable in a run") and stays
+  unlisted, until the test can compare the part before the thread leaves (not built
+  yet). If the native version makes the thread leave where the original did not, that
+  is a failure. The whole-run comparison covers these calls like any others.
+  `tools/g_call_check.py` lists the calls that can switch (`switch`: a chain of direct
+  calls reaches `800C49C0`; `pointer`: a callee calls through a pointer, so it cannot be
+  ruled out). It reads the source a line at a time: give `g_call` an address or a named
+  constant, on one line; a target passed through a helper's parameter, a struct field
+  or a call that spans two lines is reported as `variable` (and a call inside a helper
+  may be listed under the wrong function's name).
+  How often it happens, in the nine recorded runs with nothing native above it yet:
+  three to eight times a frame the scheduler loads the thread it has just left (it
+  slept and was woken with nothing else ready, as the frame loop does waiting for the
+  retrace or the graphics processor, or it gave way and nothing else was waiting); the
+  OS goes from one thread to another about 30 times in 1,000 frames. 174 functions are
+  on the stack at one or the other, 8 of them among the 61 that were written and kept
+  unlisted.
 - **Which branch a call took** cannot be read from the path lengths when they include a
   callee's time. While working, a temporary `fprintf(stderr, ...)` in the native (removed
   before the commit) shows it; `tools/difftest.py` does not pass the game's output on,
@@ -261,7 +319,8 @@ For a subagent given a list of functions (`build/batch.txt` in its working copy)
   they name callers, they say whether those are all callers or the ones seen in the
   scripted run.
 - Test all functions of the batch together and often: `python3 tools/difftest.py
-  --build build/rayman3 Name1 Name2 ...` takes a minute or two. (In zsh a variable
+  --build build/rayman3 --stack Name1 Name2 ...` takes a minute or two (`--stack`
+  changes nothing for a function that calls nothing). (In zsh a variable
   holding several names is one argument: write `${=NAMES}`. On macOS, `sed` does not
   take `\|` in a pattern.) With `--every 1` the test takes the first 400 calls after
   `--from-frame`, so a rare path is found with a larger `--every` over a long range,
@@ -285,8 +344,10 @@ For a subagent given a list of functions (`build/batch.txt` in its working copy)
   compared calls all do nothing while the others were not compared (the result line
   says how many calls reached hardware and were not compared). The test is never
   loosened or bypassed.
-- Before the commit: `local/venv/bin/python tools/g_call_check.py` on the batch's files;
-  a native with a `switch`, `pointer` or `variable` call is taken out and reported.
+- Before the commit: `local/venv/bin/python tools/g_call_check.py` on the batch's files.
+  A native with a `switch` or `pointer` call is named in the report (its frame and where
+  it charges its time are what the review reads first); a `variable` call is rewritten
+  so that the tool can follow it.
 - Every command runs in the foreground. No background jobs, and no waiting loops on
   `pgrep -f` (such a loop matches its own command line and never ends).
 - At the end: one more test of everything, the output kept; one commit on the batch's
@@ -313,12 +374,14 @@ ones not native yet). Before round 11 (1,760 native), of the 1,662 candidates of
 one that calls through a pointer (`tools/g_call_check.py`'s walk): 421 could be written.
 
 Functions that call others come after the ones they call, for now. That order is a
-choice, not a need: a native function may call recompiled code. What stops native code
-from going far up the call tree today is that no interrupt is taken while a native
-function runs, however long its callees run (`g_call`); the recompiled game takes them
-at any block. A function high in the tree would hold them back for a whole frame.
-Before that, each of the game's threads needs a stack of its own on the host, so that
-a native function can be left in the middle and come back (planned; `docs/ROADMAP.md`).
+choice, not a need: a native function may call recompiled code, and since 2026-12-20
+its callee may make the thread sleep or switch to another ("A callee that makes the
+thread sleep", above), which is what had kept 968 of those 1,662 candidates out, and
+with the calls through pointers 1,241. What still limits how far up the call tree
+native code should go is that no interrupt is taken while a native function's thread
+runs, however long its callees run (`g_call`); the recompiled game takes them at any
+block. A function high in the tree holds them back from one wait to the next
+(`docs/ROADMAP.md`).
 
 A function no recorded run calls cannot be tested and is not written yet: more recorded
 play is what unlocks it (4,774 functions today).
@@ -393,8 +456,10 @@ the original, `local/venv/bin/python tools/disasm.py ADDRESS`, on every path:
 - for a function that calls others: the frame it builds around its calls, against the
   original's prologue, body and epilogue (size, back chain, return address, each saved
   register's slot, what r14-r31 hold during each call, everything put back on every
-  path). No test covers it; and that no `g_call` target can switch threads
-  (`tools/g_call_check.py FILES` may be run, it changes nothing);
+  path). `tools/difftest.py --stack` covers it on the paths the sampled calls took;
+  the others are yours. Where a `g_call` target can switch threads
+  (`tools/g_call_check.py FILES` lists them, and changes nothing), also that each
+  block's time is charged before the call that ends it;
 - the comments: do they claim what the disassembly does not show?
 
 Do not edit, build, commit or run tests (the machine is shared). Report, in this order:
@@ -440,8 +505,12 @@ What a native function is not held to, as of 2026-12-15 (each was raised by a re
   (`src/runtime/guest.c`). The differential test cannot compare such a call (it runs
   once), so these paths rest on reading.
 - **Interrupts inside loops.** The recompiled code can be interrupted in the middle of a
-  loop, and after a call; a native function runs to its end and passes its whole time
-  at once.
+  loop, and after a call; a native function runs to its end, callees included, with no
+  interrupt taken. Only while its thread is asleep or switched away inside a callee are
+  they taken as usual. A function high in the call tree so holds interrupts back from
+  one wait to the next (the frame function: from retrace to retrace), in the native run
+  and in the run of stand-ins alike. Taking them at the calls a native function makes is
+  the next step (`docs/ROADMAP.md`).
 - **Registers a function may clobber** are left as they were, where the original leaves
   scratch values (callers of every `VOID` function were checked for reading r3). That
   goes for r0, r4-r12, f0-f13, the condition register's volatile fields and the carry

@@ -15,6 +15,7 @@ typedef struct {
     bool trace_all;           // log every guest function call
     bool log_hardware;        // log each access to a hardware register
     bool log_interrupts;      // log each interrupt delivered to the guest
+    bool log_threads;         // log each thread that leaves inside a call from native code, and each change of host stack
     bool log_disc;            // log each disc read
     bool log_sound;           // log audio RAM transfers and unknown sound-processor mail
 } R3Options;
@@ -59,6 +60,7 @@ bool r3_capture(uint32_t addr, const char *dir, unsigned count, unsigned every, 
 // `addr` on sampled calls. kind: 'V' no result, 'I' result in r3, 'F' result in f1.
 bool r3_difftest_add(uint32_t addr, void (*fn)(void), const char *name, char kind);
 void r3_difftest_options(unsigned every, unsigned samples, unsigned from_frame);
+void r3_difftest_stack(void);  // also compare the stack below a function that calls others (its frame)
 int r3_difftest_report(void);
 // Counts the calls of every function during the run; the write gives a line a function
 // that was called: address, calls, first frame, last frame.

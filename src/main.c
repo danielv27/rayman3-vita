@@ -46,6 +46,8 @@ static void usage(const char *program) {
             "  --trace-all         log every guest function call\n"
             "  --log-hardware      log every hardware register access\n"
             "  --log-interrupts    log every interrupt delivered to the game\n"
+            "  --log-threads       log every thread that sleeps or is switched away from inside a call made\n"
+            "                      by native code, and every change of host stack (src/runtime/guest.c)\n"
             "  --window            show the game in a window; keyboard: arrows move, Return START,\n"
             "                      Space A, X B, C X, V Y, Z Z, Q/E L/R, IJKL camera; or a controller\n"
             "  --record FILE       with --window: write what is pressed as an input script\n"
@@ -80,6 +82,8 @@ static void usage(const char *program) {
             "                      (comma-separated, or 'all'), compare the native version with the\n"
             "                      original on the spot; one result line per function at the end\n"
             "  --difftest-every K, --difftest-samples N, --difftest-from FRAME   which calls (211, 400, 0)\n"
+            "  --difftest-stack    with --difftest: for a function whose original calls others, also compare\n"
+            "                      what is written to the stack below it (its frame and its callees')\n"
             "  --capture FN DIR N  write the state at N calls of function FN into DIR, then stop;\n"
             "                      --capture-every K takes every Kth call, --capture-from F starts\n"
             "                      at frame F (tools/difftest.py)\n",
@@ -96,6 +100,7 @@ int main(int argc, char **argv) {
     bool atomic_natives = false;
     const char *difftest = NULL, *count_calls = NULL;
     unsigned difftest_every = 211, difftest_samples = 400, difftest_from = 0;
+    bool difftest_stack = false;
     R3GfxOptions gfx = {0};
     unsigned gx_frame = 0, replay_frame = 0, record_frame = 0;
     const char *record_frame_path = NULL;
@@ -128,6 +133,8 @@ int main(int argc, char **argv) {
             options.log_hardware = true;
         else if (!strcmp(arg, "--log-interrupts"))
             options.log_interrupts = true;
+        else if (!strcmp(arg, "--log-threads"))
+            options.log_threads = true;
         else if (!strcmp(arg, "--strings") && value)
             r3_set_trace_frame((unsigned)strtoul(value, NULL, 10), true), i++;
         else if (!strcmp(arg, "--window"))
@@ -172,6 +179,8 @@ int main(int argc, char **argv) {
             difftest_samples = (unsigned)strtoul(value, NULL, 10), i++;
         else if (!strcmp(arg, "--difftest-from") && value)
             difftest_from = (unsigned)strtoul(value, NULL, 10), i++;
+        else if (!strcmp(arg, "--difftest-stack"))
+            difftest_stack = true;
         else if (!strcmp(arg, "--capture") && i + 3 < argc)
             capture = argv[i + 1], capture_dir = argv[i + 2], capture_count = (unsigned)strtoul(argv[i + 3], NULL, 10), i += 3;
         else if (!strcmp(arg, "--capture-every") && value)
@@ -249,6 +258,8 @@ int main(int argc, char **argv) {
             return 2;
         }
         r3_difftest_options(difftest_every, difftest_samples, difftest_from);
+        if (difftest_stack)
+            r3_difftest_stack();
         int status = r3_run();
         return r3_difftest_report() ? 1 : status;
     }

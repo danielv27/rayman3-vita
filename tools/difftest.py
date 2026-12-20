@@ -171,7 +171,8 @@ def run_in_game(args, selected, script, frames):
     run = subprocess.run([args.build, "--input", script, "--frames", str(frames),
                           "--difftest", ",".join(name for _, name, _ in selected) if len(selected) < len(natives()) else "all",
                           "--difftest-from", str(args.from_frame or 0), "--difftest-every", str(args.every or 211),
-                          "--difftest-samples", str(args.samples or 400)], capture_output=True, text=True, cwd=ROOT)
+                          "--difftest-samples", str(args.samples or 400)] + (["--difftest-stack"] if args.stack else []),
+                         capture_output=True, text=True, cwd=ROOT)
     ok, bad, last = {}, {}, None
     for line in run.stdout.splitlines():
         match = re.match(r"ok   ([0-9A-F]{8}) (\w+): (\d+) calls, .*?, (\d+)-(\d+) instructions", line)
@@ -265,6 +266,9 @@ def main():
     parser.add_argument("--from-frame", type=int, help="first frame to compare in (default 0; 3700 with --slow: the first level starts loading at 3663)")
     parser.add_argument("--to-frame", type=int, help="last frame of the run (default: as tests/inputs/runs.txt says; 9000 with --input or --slow)")
     parser.add_argument("--input", help="one input script, in place of every run in tests/inputs/runs.txt")
+    parser.add_argument("--stack", action="store_true",
+                        help="for a function whose original calls others, also compare what is written to the stack "
+                             "below it: its frame and its callees' (docs/NATIVE.md, the stack frame)")
     parser.add_argument("--build", default=str(ROOT / "build" / "rayman3"))
     parser.add_argument("--write-progress", action="store_true")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2), help="functions tested at once")

@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Check that no game function called from native code with g_call can switch threads.
+"""List the game functions called from native code with g_call that can switch threads.
 
-g_call runs a guest function inside the native caller and returns when it returns; no
-interrupt is delivered meanwhile, and a thread switch inside it would leave the native
-caller running on another thread's registers (src/guest/guest.h: "The callee must not
-block or switch threads"). Every switch the game's OS makes outside an interrupt goes
-through one function, 800C49C0 (the scheduler's thread selection, which saves the
-running thread's context and loads another's): OSSleepThread, OSWakeupThread,
-OSYieldThread, the semaphore and mutex functions and VIWaitForRetrace all reach it.
+g_call runs a guest function inside the native caller and returns when it returns, with
+no interrupt delivered meanwhile. Until 2026-12-20 the callee was not allowed to switch
+threads, and this tool was the check. Now the run loop handles it (src/runtime/guest.c,
+"Host stacks"), and the tool says which calls it concerns: a native function with such a
+call must have its stack frame and the time charged before the call exactly as the
+original has them, because other threads and interrupt handlers run while its thread is
+away (docs/NATIVE.md, "A callee that switches threads").
+
+Every switch the game's OS makes outside an interrupt goes through one function,
+800C49C0 (the scheduler's thread selection, which saves the running thread's context and
+loads another's): OSSleepThread, OSWakeupThread, OSYieldThread, the semaphore and mutex
+functions and VIWaitForRetrace all reach it.
 
 For every `g_call(0x...)` in src/native/*.c this walks the original code's direct calls
 (bl, and b to another function) and reports one of:
@@ -16,9 +21,8 @@ For every `g_call(0x...)` in src/native/*.c this walks the original code's direc
            (bctrl/blrl), so it cannot be ruled out (the first such function is printed);
   ok       neither;
 and lists, as `variable`, calls whose target is chosen at run time.
-Computed jumps (bctr) are taken to be switch tables inside a function. A native is only
-merged when none of its calls is `switch` or `pointer` (docs/NATIVE.md); the exit status
-is 1 if a native listed in natives.def has one, or if a `variable` call is left.
+Computed jumps (bctr) are taken to be switch tables inside a function. The exit status
+is 0: nothing here is a fault.
 """
 
 import argparse
@@ -171,7 +175,7 @@ def main():
     for site in variable:
         print(f"variable {site}: the target is chosen at run time; check what is passed by hand")
     print(f"{failing} calls by listed natives can switch threads or call through a pointer")
-    return 1 if failing or variable else 0
+    return 0
 
 
 if __name__ == "__main__":

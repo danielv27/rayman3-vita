@@ -163,7 +163,7 @@ void ThroughTemporaryIfAliased_80077F68(void) {
         g_charge(1);
     } else {
         g_charge(1);
-        g_call(CALL_80078018);
+        g_call_from(CALL_80078018, 0x80077FA4u);  // the second of the original's two calls of it
     }
     g_charge(6);
     load_reg(31, frame + 0x4C);

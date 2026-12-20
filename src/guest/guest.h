@@ -66,9 +66,17 @@ bool g_replace_at(uint32_t addr, GuestNative fn);
 bool g_hook_at(uint32_t addr, GuestNative fn);
 // Call a guest function and return when it returns. Set arguments with g_set_gpr first.
 // g_call runs the replacement if there is one; g_call_original always runs the
-// recompiled code (differential tests compare the two). The callee must not block or
-// switch threads.
+// recompiled code (differential tests compare the two). No interrupt is taken while the
+// callee runs. It may make its thread sleep or give way to another: the call then
+// returns when the thread is running again and the callee has finished, other threads
+// and interrupt handlers having run meanwhile (runtime/guest.c, "Host stacks").
 void g_call(uint32_t addr);
+// The callee saves its return address in the caller's frame. g_call leaves there what the
+// original has: the address after its own call of `addr`, found in the original's code.
+// A function that calls `addr` from two places, on different paths, says which one a
+// call stands for: `site` is the address of that bl (or of the b, for a jump at the
+// end). The differential test's --stack mode shows where this is needed.
+void g_call_from(uint32_t addr, uint32_t site);
 // Guest time is counted in executed instructions (runtime/guest.c), and the recompiled
 // code counts as it runs. A native function passes as much time as its original would
 // have on the same path, so that the game with native functions keeps in step with the

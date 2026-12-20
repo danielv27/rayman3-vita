@@ -71,6 +71,32 @@ def threads(ram, current_sp):
     return found
 
 
+def end_markers(ram_a, ram_b, current_sp):
+    """Return addresses that differ by design in a stack's live frames -> [(first offset,
+    end offset, what it is)]. The callee of a native function runs with an end marker
+    (FFFFFFF0) as its return address and saves it in its caller's frame; the stand-in for
+    a native function is itself run with the marker, and saves it one frame further up.
+    While the call is open, each run has the marker where the other has an address in
+    the game's code. Calls are open at the compared moment when a thread sleeps inside
+    one (src/runtime/guest.c, "Host stacks"), or when the frame function was itself
+    called from a native function."""
+    word = lambda ram, offset: struct.unpack_from(">I", ram, offset)[0]
+    code = lambda value: 0x80003100 <= value < 0x80300000
+    found, thread = [], word(ram_b, 0xDC)
+    seen = 0
+    while RAM_BASE <= thread < RAM_BASE + len(ram_b) - 0x310 and seen < 400:
+        t, seen = thread - RAM_BASE, seen + 1
+        base, end = word(ram_b, t + 0x304) - RAM_BASE, word(ram_b, t + 0x308) - RAM_BASE
+        low = current_sp if end <= current_sp < base else word(ram_b, t + 4) - RAM_BASE
+        if 0 <= end <= low < base <= len(ram_b):
+            for offset in range((low + 3) & ~3, base - 3, 4):
+                a, b = word(ram_a, offset), word(ram_b, offset)
+                if a != b and ((a == 0xFFFFFFF0 and code(b)) or (b == 0xFFFFFFF0 and code(a))):
+                    found.append((offset, offset + 4, f"end marker of an open call, thread {thread:08X}"))
+        thread = word(ram_b, t + 0x2FC)
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--frame", type=int, default=8000)
@@ -96,7 +122,7 @@ def main():
         else:
             print(f"  {name}: {a:08X} with natives, {b:08X} without" if isinstance(a, int) else f"  {name}: {a} / {b}")
     sp = regs_b["gpr"][1] - RAM_BASE
-    dead = [(sp - 0x10000, sp, "below the stack pointer")] + threads(ram_b, sp)
+    dead = [(sp - 0x10000, sp, "below the stack pointer")] + threads(ram_b, sp) + end_markers(ram_a, ram_b, sp)
     areas = []  # [first, last, bytes, what it is or None]
     for i in (i for i in range(len(ram_a)) if ram_a[i] != ram_b[i]):
         what = next((label for lo, hi, label in dead if lo <= i < hi), None)
@@ -106,8 +132,8 @@ def main():
             areas.append([i, i, 1, what])
     total = sum(n for _, _, n, _ in areas)
     explained = sum(n for _, _, n, what in areas if what)
-    print(f"memory: {total} bytes differ in {len(areas)} areas; {explained} of them are dead stack or a thread's saved scratch "
-          f"registers, {total - explained} are not (stack pointer {RAM_BASE + sp:08X})")
+    print(f"memory: {total} bytes differ in {len(areas)} areas; {explained} of them are dead stack, a thread's saved scratch "
+          f"registers or an open call's end marker, {total - explained} are not (stack pointer {RAM_BASE + sp:08X})")
     for lo, hi, n, what in areas[:60]:
         print(f"  {RAM_BASE + lo:08X}-{RAM_BASE + hi:08X}  {n} bytes{f'  ({what})' if what else ''}")
     if len(areas) > 60:

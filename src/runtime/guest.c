@@ -1,12 +1,14 @@
 // Implements guest/guest.h and the run loop on top of DolRecomp's generated code.
 // This is the only file that knows the recompiler's CPU state and calling scheme.
 #include <math.h>
+#include <setjmp.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "generated.h"  // DolRecomp output; includes r3_cpu.h
 #include "guest/guest.h"
+#include "hoststack.h"
 #include "platform/gfx/gfx.h"
 #include "r3_functions.h"
 #include "runtime.h"
@@ -29,7 +31,7 @@ static uint32_t ram_size;
 static R3Options options;
 static uint64_t instructions;      // guest clock at the start of the current slice
 static int64_t slice_length;       // instructions the current slice may run
-static unsigned call_depth;        // nesting of g_call
+static unsigned call_depth;        // nesting of g_call (on the running host stack)
 static const char *stop_reason;
 static bool failed;
 static uint32_t native_entry;  // the function a native replacement was entered for
@@ -38,6 +40,15 @@ static uint32_t native_entry;  // the function a native replacement was entered 
 // call it makes starts (g_call).
 static unsigned native_running = R3_FN_COUNT;
 static uint32_t native_sp, native_cursor;
+// The thread of the game's OS whose calls are open on the running host stack (0 before
+// the OS has threads), and, while that thread is not the one running (it sleeps, or
+// another has been switched to), the depth of the call in which it left; see "Host
+// stacks" below.
+static uint32_t owner, owner_sp, owner_pc;
+static unsigned away_depth, away_native_depth;
+static unsigned detached;      // how often an owner has left: a call open across that has lost its caller's slice
+static uint32_t thread_wanted;  // a thread whose open calls are on another host stack is about to be loaded
+static uint32_t switch_passed;  // the switch point (a function's address) the game is let through once
 static uint32_t bypass_addr;  // g_call_original: skip the replacement once at this address
 static bool diffing;        // a function is being compared with its native version (--difftest)
 static bool diff_hardware;  // ... and has reached hardware registers
@@ -65,6 +76,12 @@ static unsigned capture_left, capture_every, capture_from, capture_calls, captur
 #define INSTRUCTIONS_PER_TICK 12
 // Return address that marks the end of a g_call. Not a valid code address.
 #define CALL_SENTINEL 0xFFFFFFF0u
+// The game's OS (GRHE41 1.00): its pointer to the running thread, 0 while it waits in its
+// idle loop; the function that names the context registers are saved in from now on,
+// called whenever the running thread changes; and the one that loads a context.
+#define OS_CURRENT_THREAD 0x800000E4u
+#define OS_SET_CURRENT_CONTEXT 0x800C092Cu
+#define OS_LOAD_CONTEXT 0x800C0A14u
 
 // --- Logging ---------------------------------------------------------------------
 
@@ -213,10 +230,16 @@ bool r3_count_calls_write(const char *path) {
 
 static void need_float_registers(void);
 static bool uses_float_registers(unsigned index);
+static bool thread_switch_point(uint32_t addr);
 
 int r3_fn_enter(CPUState *ctx, unsigned index) {
     unsigned char flags = r3_fn_flags[index];
     uint32_t addr = r3_fn_addr[index];
+    if ((addr == OS_SET_CURRENT_CONTEXT || addr == OS_LOAD_CONTEXT) && thread_switch_point(addr)) {
+        // The slice ends here, before the function has run; the run loop enters it again.
+        ctx->pc = addr;
+        return 1;
+    }
     if (flags & FN_COUNT) {
         if (!call_counts[index].calls++)
             call_counts[index].first = r3_frames();
@@ -258,7 +281,7 @@ int r3_fn_enter(CPUState *ctx, unsigned index) {
         ctx->pc = addr;
         return 1;
     }
-    if (flags & FN_HOOK)
+    if ((flags & FN_HOOK) && hooks[index])
         hooks[index]();
     if (flags & FN_NATIVE) {
         if (bypass_addr == addr) {
@@ -616,6 +639,175 @@ static void supervisor_instruction(CPUState *state, u32 raw, u32 cia) {
         fail("unsupported instruction %08X at %08X", raw, cia);
 }
 
+// --- Host stacks -----------------------------------------------------------------
+// Recompiled code keeps nothing on the host stack from one slice to the next, so the
+// game's OS switches threads under the run loop and the host does not notice. A native
+// function that has called into guest code does keep something there: its own C frame,
+// and the loop that runs its callee (g_call). When the calling thread leaves inside such
+// a call, one of two things happens.
+//
+// It sleeps, and no other thread is ready. The OS then waits in its idle loop, on the
+// sleeper's stack, for an interrupt to wake a thread. The loop that ran the callee runs
+// that too, but as the main loop does: the machine moves and interrupts are delivered.
+// When the OS loads the sleeper again, the loop goes back to running the callee with no
+// interrupt taken. This is the usual case by far (a wait for the retrace, the disc, the
+// graphics processor: several a frame).
+//
+// Or the OS loads another thread. That thread must not run on top of the native
+// function's frames: it may enter a native function of its own, and the two would come
+// back in the wrong order. So the host changes stack: the open calls stay where they
+// are, with their owner noted, and the other thread goes on on another host stack (the
+// one its own open calls are on, if it left some; else one that is in a main loop).
+// When the OS later loads the owner, the host goes back to its stack.
+//
+// Both are decided on entry of two functions of the OS: OS_SET_CURRENT_CONTEXT, which the
+// OS calls first thing when the running thread changes, and OS_LOAD_CONTEXT. The slice
+// ends there, so the change falls at the same instruction, and at the same moment on the
+// clock, in a run with native functions as in the run of their originals that it is
+// compared with (--atomic-natives): slices themselves end at other instructions in the
+// two, and what the machine does depends on when it is asked.
+
+typedef struct Host {
+    HostStack *stack;
+    struct Host *next;
+    bool stale;  // its owner ended, or was started afresh, while away: these calls never finish
+    // While another stack runs: the variables that describe the calls open on this one.
+    unsigned call_depth, game_native_depth, native_running, away_depth, away_native_depth, detached;
+    uint32_t owner, owner_sp, owner_pc, native_sp, native_cursor;
+} Host;
+static Host first_host, *host = &first_host, *hosts = &first_host;
+static unsigned host_count = 1;
+
+static void run_until(uint32_t stop_pc, bool until_back);
+static void diff_thread_leaves(void);
+
+// Inside a call from native code no interrupt is taken and the idle loop is not skipped,
+// unless it is the call in which the owner left.
+static bool held(void) { return call_depth && away_depth != call_depth; }
+
+static void enter_call(void) {
+    if (!call_depth++)
+        owner = g_read32(OS_CURRENT_THREAD), away_depth = 0;
+}
+
+static void leave_call(void) {
+    if (--call_depth < away_depth)  // only when the run is being stopped
+        away_depth = 0;
+}
+
+// The stack on which `thread` left calls open, if it is still in them: its saved stack
+// pointer and return address are then what they were when it left. A thread that was
+// ended and made again has others, and what it left open is never gone back to.
+static Host *host_of(uint32_t thread) {
+    for (Host *h = hosts; h; h = h->next) {
+        if (h == host || h->stale || !h->call_depth || h->owner != thread)
+            continue;
+        if (g_read32(thread + 4) == h->owner_sp && g_read32(thread + 0x198) == h->owner_pc)
+            return h;
+        h->stale = true;
+        r3_log("thread %08X was started again with calls from native code open in it: they are dropped", thread);
+    }
+    return NULL;
+}
+
+static void change_host(Host *to) {
+    Host *from = host;
+    from->call_depth = call_depth, from->game_native_depth = game_native_depth, from->native_running = native_running;
+    from->away_depth = away_depth, from->away_native_depth = away_native_depth, from->detached = detached;
+    from->owner = owner, from->owner_sp = owner_sp, from->owner_pc = owner_pc;
+    from->native_sp = native_sp, from->native_cursor = native_cursor;
+    host = to;
+    call_depth = to->call_depth, game_native_depth = to->game_native_depth, native_running = to->native_running;
+    away_depth = to->away_depth, away_native_depth = to->away_native_depth, detached = to->detached;
+    owner = to->owner, owner_sp = to->owner_sp, owner_pc = to->owner_pc;
+    native_sp = to->native_sp, native_cursor = to->native_cursor;
+    hoststack_switch(from->stack, to->stack);
+}
+
+// What a stack other than the first runs: a main loop, for whatever thread the game
+// loads while no call is open on the stack.
+static void main_loop_on_another_stack(void) {
+    run_until(0xFFFFFFFFu, false);
+    for (;;)  // the run has been stopped: the program ends on its first stack
+        change_host(&first_host);
+}
+
+// Leaves this stack for the one the thread about to be loaded has its calls open on, or,
+// if it left none open, for a stack that is in its main loop (a new one, if there is none).
+// Returns when the game loads a thread that belongs on this stack.
+static void change_stack(void) {
+    uint32_t thread = thread_wanted;
+    thread_wanted = 0;
+    Host *to = host_of(thread);
+    if (!to && !call_depth)
+        return;  // this stack's main loop will do
+    for (Host *h = hosts; h && !to; h = h->next)
+        if (h != host && !h->stale && !h->call_depth)
+            to = h;
+    if (!to) {
+        to = calloc(1, sizeof *to);
+        if (!to || !(to->stack = hoststack_new(main_loop_on_another_stack))) {
+            free(to);
+            fail("no memory for another host stack");
+            return;
+        }
+        to->native_running = R3_FN_COUNT;
+        to->next = hosts, hosts = to;
+        host_count++;
+    }
+    if (options.log_threads)
+        r3_log("thread %08X: to %s host stack (%u in all), at %llu", thread, to->call_depth ? "its" : "a free",
+               host_count, (unsigned long long)r3_instructions());
+    if (to->call_depth)
+        to->away_depth = 0;  // its owner is back
+    change_host(to);
+}
+
+// On entry of the two functions (r3_fn_enter). True: the slice ends here, before the
+// function has run; the loop sees what has changed and enters the function again, which
+// is then let through.
+static bool thread_switch_point(uint32_t addr) {
+    if (switch_passed == addr) {
+        switch_passed = 0;
+        return false;
+    }
+    bool load = addr == OS_LOAD_CONTEXT, stop = false;
+    uint32_t thread = g_read32(OS_CURRENT_THREAD);
+    if (call_depth && !away_depth) {
+        // The owner of the calls open on this stack is running.
+        if (thread == owner)
+            return false;
+        if (!owner) {  // the OS has made its first thread inside the call
+            owner = thread;
+            return false;
+        }
+        // It leaves. The OS has saved its registers (no interrupt took it by surprise:
+        // none is delivered while it runs in here).
+        if (diffing)
+            diff_thread_leaves();
+        away_depth = call_depth, away_native_depth = game_native_depth, detached++;
+        owner_sp = g_read32(owner + 4), owner_pc = g_read32(owner + 0x198);
+        if (options.log_threads)
+            r3_log("thread %08X: leaves inside a call from native code (depth %u), at %llu", owner, call_depth,
+                   (unsigned long long)r3_instructions());
+        stop = true;
+    }
+    if (load && call_depth && away_depth == call_depth) {
+        if (thread == owner) {
+            away_depth = 0, stop = true;
+            if (options.log_threads)
+                r3_log("thread %08X: back, at %llu", owner, (unsigned long long)r3_instructions());
+        } else if (thread) {
+            thread_wanted = thread, stop = true;
+        }
+    } else if (load && !call_depth && thread && host_of(thread)) {
+        thread_wanted = thread, stop = true;
+    }
+    if (stop)
+        switch_passed = addr;
+    return stop;
+}
+
 // --- Exceptions ------------------------------------------------------------------
 
 enum {
@@ -685,15 +877,16 @@ static void handle_exception(void) {
 }
 
 // Interrupts arrive between slices, when the guest has them enabled: first an external
-// interrupt (machine.c), then the decrementer. Not inside g_call: a handler can switch
-// threads, and a nested call must come back to its caller.
+// interrupt (machine.c), then the decrementer. Not inside g_call (a native function is one
+// piece of the game's time, whatever it calls), except while the calling thread is away
+// ("Host stacks" above).
 static void deliver_interrupts(void) {
     if (decrementer_armed && instructions >= decrementer_deadline) {
         decrementer_armed = false;
         decrementer_pending = true;
         spr_storage[22] = 0xFFFFFFFFu;
     }
-    if (call_depth || !(cpu.msr & MSR_EE))
+    if (held() || !(cpu.msr & MSR_EE))
         return;
     unsigned number;
     if (r3_interrupt_pending())
@@ -735,11 +928,17 @@ static void fingerprint(Fingerprint *f) {
     f->pc = cpu.pc, f->lr = cpu.lr, f->ctr = cpu.ctr, f->cr = cpu.cr, f->msr = cpu.msr;
 }
 
-static void run_until(uint32_t stop_pc) {
+// Runs the game until it is about to run the instruction at stop_pc; with until_back,
+// until the thread that left inside the call this loop runs is the running one again.
+static void run_until(uint32_t stop_pc, bool until_back) {
     Fingerprint before, after;
     unsigned same = 0;
     memset(&before, 0, sizeof before);
-    while (cpu.pc != stop_pc && !stop_reason) {
+    while (cpu.pc != stop_pc && !stop_reason && !(until_back && away_depth != call_depth)) {
+        if (thread_wanted) {
+            change_stack();  // comes back when the game loads a thread that belongs on this stack
+            continue;
+        }
         bool replaying = (replay_in && call_depth) || diffing;
         if (replay_in && !call_depth && (replay_at_function ? replay_requested : r3_frames() >= replay_frame)) {
             replay();
@@ -775,7 +974,7 @@ static void run_until(uint32_t stop_pc) {
         fingerprint(&after);
         same = memcmp(&before, &after, sizeof after) ? 0 : same + 1;
         before = after;
-        if (same && (cpu.msr & MSR_EE) && !call_depth) {
+        if (same && (cpu.msr & MSR_EE) && !held()) {
             if (next_event == UINT64_MAX)
                 r3_stop("guest is idle: every thread sleeps and no event is scheduled");
             else if (next_event > instructions)
@@ -788,25 +987,39 @@ static void run_until(uint32_t stop_pc) {
     }
 }
 
-// Runs a guest function from native code and returns when it returns. The callee must not
-// block or switch threads: no interrupts are delivered while it runs. Safe places are
-// interrupt handlers (the OS holds the scheduler off around them) and short leaf calls.
+// Runs a guest function from native code and returns when it returns. No interrupt is
+// delivered while it runs. If it makes its thread sleep, or the OS switches to another
+// thread in it, the game goes on meanwhile and the call returns when the thread is back
+// and the callee has finished ("Host stacks" above).
 // A call made by a native game function, or the recompiled original standing in for one
 // (--atomic-natives): the callee runs inside the caller's slice, and its time comes off
 // that slice as g_charge takes a native function's own. Nothing of the machine around
 // the CPU moves meanwhile. So a native function and its stand-in leave the clock, and
 // the moment of the next event, exactly alike, and a run with native functions can be
 // compared with a run of the stand-ins to the last byte (tools/native_run_diff.py).
+//
+// Unless the calling thread leaves inside the call (it sleeps, or the OS switches to
+// another): then the machine has to move, for something to wake it. From the function
+// of the OS at which it leaves to the one that loads it again, the game runs as in the
+// main loop, on the clock, and afterwards the callee goes on as before. The caller's
+// slice is given up: the time the callee has taken, and all that passes while the thread
+// is away, is on the clock when the call returns.
 static void call_guest_inside(uint32_t addr, bool original) {
     uint32_t saved_lr = cpu.lr;
     int64_t slice = slice_length, downcount = cpu.downcount;
     uint64_t clock = instructions, used = 0;
+    unsigned left = detached;
     instructions += (uint64_t)(slice_length - cpu.downcount);  // the clock as the callee sees it
     cpu.lr = CALL_SENTINEL;
     cpu.pc = addr;
     bypass_addr = original ? addr : 0;
-    call_depth++;
+    enter_call();
     while (cpu.pc != CALL_SENTINEL && !stop_reason) {
+        if (away_depth == call_depth) {  // the thread left in this call: until it is back, as the main loop
+            cpu.downcount = slice_length = 0;  // the last slice is on the clock already
+            run_until(0xFFFFFFFFu, true);
+            continue;
+        }
         slice_length = cpu.downcount = SLICE;
         cpu.timebase = timebase_now();
         if (!dolrecomp_call(&cpu, cpu.pc)) {
@@ -820,14 +1033,19 @@ static void call_guest_inside(uint32_t addr, bool original) {
         if (used > 2000000000ull)
             r3_stop("a function called from native code does not return");
     }
-    call_depth--;
+    leave_call();
     bypass_addr = 0;
     cpu.lr = saved_lr;
-    instructions = clock, slice_length = slice, cpu.downcount = downcount - (int64_t)used;
+    if (left == detached)
+        instructions = clock, slice_length = slice, cpu.downcount = downcount - (int64_t)used;
+    else
+        cpu.downcount = slice_length = 0;
 }
 
 static void call_guest(uint32_t addr, bool original) {
-    if (game_native_depth && !written) {
+    // Inside a native game function: one entered since the owner of this stack's calls
+    // left, if it is away (an interrupt handler's doing, in the idle loop).
+    if (game_native_depth > (away_depth ? away_native_depth : 0) && !written) {
         call_guest_inside(addr, original);
         return;
     }
@@ -843,9 +1061,9 @@ static void call_guest(uint32_t addr, bool original) {
     uint32_t saved_ram_size = cpu.ram_size;
     if (written)
         cpu.ram_size = 0;
-    call_depth++;
-    run_until(CALL_SENTINEL);
-    call_depth--;
+    enter_call();
+    run_until(CALL_SENTINEL, false);
+    leave_call();
     cpu.ram_size = saved_ram_size;
     bypass_addr = 0;
     cpu.lr = saved_lr;
@@ -986,9 +1204,9 @@ static void replay(void) {
         written = calloc(1, ram_size);
         cpu.ram_size = 0;  // every memory access of the recompiled code now goes through our callbacks
     }
-    call_depth++;
-    run_until(CALL_SENTINEL);
-    call_depth--;
+    enter_call();
+    run_until(CALL_SENTINEL, false);
+    leave_call();
     cpu.ram_size = ram_size;
     options.max_instructions = limit;
     if (cpu.pc != CALL_SENTINEL) {
@@ -1030,7 +1248,9 @@ static void replay(void) {
 // that lie data: at start-up the first stack sits on the DOL's .bss), and the
 // link-register slot of the caller's frame (sp+4, which a function with a frame of its
 // own may write and a native one does not). A call during
-// which the original reaches hardware registers is run once and not compared.
+// which the original reaches hardware registers is run once and not compared. Nor is a
+// call in which the thread sleeps or gives way to another (diff_thread_leaves): other
+// threads run inside it, and the machine has to move for it to end.
 
 enum { PATH_LENGTHS = 64 };  // how many different path lengths a result line can show
 
@@ -1055,7 +1275,8 @@ typedef struct {
     const char *name;
     uint32_t addr;
     char kind;  // 'V' void, 'I' result in r3, 'F' result in f1
-    unsigned calls, compared, worked, with_hardware, most_written, problems, kinds;
+    bool calls_others;  // the original has a call in it (it then has a frame that matters)
+    unsigned calls, compared, worked, with_hardware, with_switch, most_written, problems, kinds;
     uint32_t seen[32][2];
     uint8_t seen_count[32];
     uint64_t length[PATH_LENGTHS], low, high;
@@ -1065,7 +1286,31 @@ typedef struct {
 
 static DiffTest *diff_tests[R3_FN_COUNT];
 static unsigned diff_every = 211, diff_samples = 400, diff_from;
+static bool diff_stack;  // --difftest-stack: for functions that call others, compare the stack below as well
 static uint8_t *diff_flags_a, *diff_flags_b, *diff_value_a;
+
+// Whether the function's original calls anything: a branch that sets the link register,
+// or a jump out of the function at its end.
+static bool original_calls(unsigned index) {
+    uint32_t start = r3_fn_addr[index], end = index + 1 < R3_FN_COUNT ? r3_fn_addr[index + 1] : start + 4;
+    for (uint32_t at = start; at < end; at += 4) {
+        const uint8_t *p = g_ptr(at, 4);
+        if (!p)
+            break;
+        uint32_t word = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+        unsigned primary = word >> 26;
+        if ((primary == 18 || primary == 16 || primary == 19) && (word & 1))
+            return true;  // bl, bcl, blrl, bctrl
+        if (primary == 18 && !(word & 2)) {
+            uint32_t offset = word & 0x03FFFFFCu;
+            if (offset & 0x02000000u)
+                offset |= 0xFC000000u;
+            if (at + offset < start || at + offset >= end)
+                return true;
+        }
+    }
+    return false;
+}
 
 bool r3_difftest_add(uint32_t addr, GuestNative fn, const char *name, char kind) {
     int index = fn_index(addr);
@@ -1073,6 +1318,7 @@ bool r3_difftest_add(uint32_t addr, GuestNative fn, const char *name, char kind)
         return false;
     DiffTest *t = calloc(1, sizeof *t);
     t->fn = fn, t->name = name, t->addr = addr, t->kind = kind, t->low = UINT64_MAX;
+    t->calls_others = original_calls((unsigned)index);
     diff_tests[index] = t;
     r3_fn_flags[index] |= FN_DIFF;
     return true;
@@ -1081,12 +1327,34 @@ bool r3_difftest_add(uint32_t addr, GuestNative fn, const char *name, char kind)
 void r3_difftest_options(unsigned every, unsigned samples, unsigned from_frame) {
     diff_every = every ? every : 1, diff_samples = samples, diff_from = from_frame;
 }
+void r3_difftest_stack(void) { diff_stack = true; }
 
 // The first calls, then calls whose second and third arguments are a combination seen
 // less than twice (so rare kinds of call are in), then every Kth.
+// For the case that the thread leaves inside a call being compared (thread_switch_point).
+static bool *diff_left, diff_native_runs;
+static uint64_t diff_limit;
+static jmp_buf diff_escape;
+
+// The thread running a call under comparison is about to sleep, or to give way to another.
+// What follows is not one function's doing any more: other threads run, the machine has to
+// move. In the original's run, which is the game's real one, recording stops here and the
+// game goes on; the call is counted as not compared. In the native version's run, which
+// must be taken back, there is no going on: back to diff_call.
+static void diff_thread_leaves(void) {
+    if (diff_native_runs)
+        longjmp(diff_escape, 1);
+    for (unsigned i = 0; i < undo_count; i++)
+        memset(diff_flags_a + undo[i].offset, 0, undo[i].size);
+    written = NULL, diffing = false, undo_count = 0;
+    cpu.ram_size = ram_size;
+    options.max_instructions = diff_limit;
+    *diff_left = true;
+}
+
 static bool diff_wanted(CPUState *ctx, unsigned index) {
     DiffTest *t = diff_tests[index];
-    if (!t || r3_frames() < diff_from || call_depth || t->compared + t->with_hardware >= diff_samples)
+    if (!t || r3_frames() < diff_from || call_depth || t->compared + t->with_hardware + t->with_switch >= diff_samples)
         return false;
     t->calls++;
     unsigned k = 0;
@@ -1126,13 +1394,30 @@ static int diff_call(CPUState *ctx, unsigned index) {
     options.max_instructions = clock + 200000000ull;  // a function that never returns must not hang the run
 
     // The original, with every memory access through the callbacks.
+    bool left = false;
     diffing = true, diff_hardware = false, undo_count = 0;
+    diff_left = &left, diff_limit = limit, diff_native_runs = false;
     written = diff_flags_a;
     cpu.ram_size = 0;
     cpu.lr = CALL_SENTINEL, cpu.pc = t->addr;
-    call_depth++;
-    run_until(CALL_SENTINEL);
-    call_depth--;
+    enter_call();
+    run_until(CALL_SENTINEL, false);
+    leave_call();
+    if (left) {
+        // The thread left inside the call (diff_thread_leaves): the game has run on since,
+        // other threads and all, and there is nothing to run a second time.
+        if (cpu.pc != CALL_SENTINEL && !stop_reason)
+            diff_problem(t, "the original did not return");
+        t->with_switch++;
+        cpu.lr = caller;
+        if (g_ptr(sp + 4, 4) && g_read32(sp + 4) == CALL_SENTINEL)
+            g_write32(sp + 4, caller);
+        for (int i = 0; i < 32; i++)
+            if (cpu.gpr[i] == CALL_SENTINEL && before.gpr[i] != CALL_SENTINEL)
+                cpu.gpr[i] = caller;
+        ctx->pc = caller & ~3u;
+        return 1;
+    }
     cpu.ram_size = ram_size;
     options.max_instructions = limit;
     bool returned = cpu.pc == CALL_SENTINEL;
@@ -1155,7 +1440,11 @@ static int diff_call(CPUState *ctx, unsigned index) {
     uint32_t floor_offset = stack_floor(sp_offset);
     if (dead_low < floor_offset)
         dead_low = floor_offset;
-#define DIFF_SKIPPED(o) (((o) >= dead_low && (o) < sp_offset) || ((o) >= sp_offset + 4 && (o) < sp_offset + 8))
+    // With --difftest-stack nothing is left out for a function that calls others: its
+    // frame, and its callees' frames below, must be where and what the original's are.
+    bool whole_stack = diff_stack && t->calls_others;
+#define DIFF_SKIPPED(o) \
+    (!whole_stack && (((o) >= dead_low && (o) < sp_offset) || ((o) >= sp_offset + 4 && (o) < sp_offset + 8)))
 
     if (!returned || diff_hardware) {
         // Not comparable: keep what the original did and go on.
@@ -1177,13 +1466,26 @@ static int diff_call(CPUState *ctx, unsigned index) {
     cpu = before;
     instructions = clock;
     written = diff_flags_b;
-    unsigned outer = native_running;
+    unsigned outer = native_running, depth = call_depth, native_depth = game_native_depth;
     uint32_t outer_sp = native_sp, outer_cursor = native_cursor;
     native_running = index, native_sp = cpu.gpr[1], native_cursor = t->addr;
-    t->fn();
+    // If a callee of the native version makes its thread leave, where the original's did
+    // not, the run cannot go on (it is to be taken back): diff_thread_leaves jumps here.
+    diff_native_runs = true;
+    volatile bool native_left = false;
+    if (setjmp(diff_escape))
+        native_left = true;
+    else
+        t->fn();
+    diff_native_runs = false;
     native_running = outer, native_sp = outer_sp, native_cursor = outer_cursor;
+    call_depth = depth, game_native_depth = native_depth, bypass_addr = 0;
     uint64_t took_b = instructions + (uint64_t)(slice_length - cpu.downcount) - clock;
-    CPUState after_b = cpu;
+    CPUState after_b = native_left ? after_a : cpu;
+    if (native_left) {
+        took_b = took_a;
+        diff_problem(t, "the native version makes the thread sleep or yield, the original did not");
+    }
 
     t->compared++;
     if (t->kind == 'I' && after_a.gpr[3] != after_b.gpr[3])
@@ -1229,6 +1531,8 @@ static int diff_call(CPUState *ctx, unsigned index) {
             else if (!diff_flags_a[o])
                 b_only++;
         }
+    if (native_left)
+        a_only = b_only = wrong = 0;  // it did not get to its end: said above
     if (a_only)
         diff_problem(t, "%u bytes the original wrote, native did not, first at %08X", a_only, 0x80000000u + first_a_only);
     if (b_only)
@@ -1273,7 +1577,8 @@ int r3_difftest_report(void) {
         if (!t)
             continue;
         if (!t->problems && !t->compared)
-            diff_problem(t, t->with_hardware ? "every sampled call reaches hardware registers: not comparable in a run"
+            diff_problem(t, t->with_hardware  ? "every sampled call reaches hardware registers: not comparable in a run"
+                            : t->with_switch ? "in every sampled call the thread sleeps or gives way to another: not comparable in a run"
                                              : "never called in this run: nothing compared");
         // A function that only returns has nothing to show, and that is all of it: its
         // one instruction is read here, and the calls were compared like any others.
@@ -1297,6 +1602,8 @@ int r3_difftest_report(void) {
         printf("%s", t->lengths == PATH_LENGTHS ? ", ..." : "");
         if (t->with_hardware)
             printf("; %u more calls reached hardware or an exception handler and were not compared", t->with_hardware);
+        if (t->with_switch)
+            printf("; in %u more calls the thread slept or gave way to another, and they were not compared", t->with_switch);
         printf("%s\n", bare_return ? "; the original is a bare return" : "");
     }
     return failed;
@@ -1364,6 +1671,14 @@ void g_call(uint32_t addr) {
             cpu.gpr[i] = after_call;
 }
 
+// g_call for a native function whose original calls `addr` from more than one place: the
+// search for the call's return address (above) starts at `site`, the address of the bl
+// (or b) this call stands for.
+void g_call_from(uint32_t addr, uint32_t site) {
+    native_cursor = site;
+    g_call(addr);
+}
+
 static void need_float_registers(void) {
     if (cpu.msr & MSR_FP)
         return;
@@ -1380,9 +1695,9 @@ static void need_float_registers(void) {
     uint32_t saved_ram_size = cpu.ram_size;
     if (written)
         cpu.ram_size = 0;
-    call_depth++;
-    run_until(CALL_SENTINEL);
-    call_depth--;
+    enter_call();
+    run_until(CALL_SENTINEL, false);
+    leave_call();
     cpu.ram_size = saved_ram_size;
     cpu.pc = pc, cpu.lr = lr;
 }
@@ -1409,6 +1724,14 @@ bool r3_init(const R3Options *opts) {
     if (!cpu_init(&cpu))
         return false;
     ram = cpu.ram, ram_size = cpu.ram_size;
+    first_host.stack = hoststack_first();
+    if (fn_index(OS_SET_CURRENT_CONTEXT) < 0 || fn_index(OS_LOAD_CONTEXT) < 0) {
+        fprintf(stderr, "the OS's context functions are not where this program expects them\n");
+        return false;
+    }
+    // Any flag makes the recompiled code ask r3_fn_enter on entry (thread_switch_point).
+    r3_fn_flags[fn_index(OS_SET_CURRENT_CONTEXT)] |= FN_HOOK;
+    r3_fn_flags[fn_index(OS_LOAD_CONTEXT)] |= FN_HOOK;
     cpu.external_read = hardware_read;
     cpu.external_write = hardware_write;
     cpu.spr_read = spr_read;
@@ -1452,7 +1775,7 @@ int r3_run(void) {
     cpu.pc = R3_ENTRY_POINT;
     cpu.lr = 0;
     r3_log("start at %08X", cpu.pc);
-    run_until(0xFFFFFFFFu);
+    run_until(0xFFFFFFFFu, false);
     r3_log("stopped: %s (pc=%08X lr=%08X)", stop_reason ? stop_reason : "?", cpu.pc, cpu.lr);
     r3_log("%u frames, %llu bytes read from the disc, %llu sound frames", r3_frames(),
            (unsigned long long)r3_disc_bytes_read(), (unsigned long long)r3_audio_hw_command_lists());

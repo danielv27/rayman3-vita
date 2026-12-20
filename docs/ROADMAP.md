@@ -18,11 +18,19 @@ The Vita runs native code only (decision 0002): recompiled code is too slow ther
   play; `docs/NATIVE.md`, "Recorded runs") call 4,938 of the 9,712 functions; the rest
   wait for runs through other levels, menus, saves and the ending
   (`tools/native_candidates.py`).
-- **A host stack per game thread.** Today no interrupt is taken while a native function
-  runs, so native code stays near the leaves of the call tree. For the frame loop and
-  the functions under it to be native, a native function must be left in the middle
-  (an interrupt, a thread switch) and come back: each of the game's threads on its own
-  host stack. The Vita needs the same.
+- **A host stack per game thread.** Done on the Mac, 2026-12-20 (decision 0005): a
+  native function can call a function that makes its thread sleep or switches to
+  another, and comes back to where it was (`src/runtime/guest.c`, "Host stacks"). The
+  Vita needs its own version of this at M3: it has no recompiled code, so there a game
+  thread is a thread of the Vita's own.
+- **Interrupts inside a native function.** Still none is taken while a native function's
+  thread runs, however long its callees run; only while the thread sleeps. For the
+  frame loop and the functions right under it to be native, interrupts have to be taken
+  at the calls a native function makes, at the same calls in the run of stand-ins it is
+  compared with. The host stacks make that safe; it is not built yet.
+- **A test for functions that always wait.** The differential test compares a call only
+  if its thread never leaves during it. A function that waits in every call (for the
+  retrace, for the disc) needs the part before the wait compared.
 - **Float results the same on the Vita** (no fused multiply-add instruction; the float
   unit's mode for very small numbers): `docs/NATIVE.md`, "Known limits".
 
