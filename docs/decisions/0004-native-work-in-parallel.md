@@ -265,6 +265,42 @@ of 8,308, from 1,479.
 - **Reviews:** one charge fault on a path no call took (8015A618, held back in any case),
   comment corrections; no other behaviour fault.
 
+## Round 11 (2026-12-20)
+
+Twelve writers on Opus with 25 functions each, reviews on Opus. Most of the batch (253
+of 300) calls game functions that are not native. 274 written, 272 merged: 2,032 of
+8,308, from 1,760.
+
+- **Screened before writing.** The walk of `tools/g_call_check.py` was run over the
+  candidates first: of 1,662 functions of up to 200 instructions called in a recorded
+  run, 968 have a callee that can switch threads and 273 one that calls through a
+  pointer. 421 could be written; 300 went into batches, about 80 wait. What is left
+  after that needs guest threads with host stacks of their own, or more recorded play.
+  No function of this round was held back for a thread switch.
+- **Frames.** New rule: a native that calls others builds its original's stack frame
+  around its calls (back chain, return address, saved registers in their slots, r1
+  lowered, r14-r31 as the original has them during each call), so that callees' frames
+  fall where the original's do. Every review checked the frames instruction by
+  instruction; none was wrong.
+- **The whole-run comparison found one byte.** A record at 803B5FB5 held 0xFF where the
+  reference has 0x80: the top byte of a return address, copied by the game out of dead
+  stack. A callee run by `g_call` gets an end marker (0xFFFFFFF0) as its return address
+  and saves it in the caller's frame, which now sits where the original's does. Found in
+  seconds by halving `--native-range` at frame 2500 (801C7E78, a static initialiser).
+  Fixed in the runtime, for every native at once: `g_call` puts back the address the
+  original has there (the one after its `bl`, found in the original's code) in the frame
+  and in registers. Two reviewers had named this before the comparison ran.
+- **Left out by the writers (26):** 13 whose calls all reach hardware, 13 whose calls
+  in the recorded runs do nothing. **Held back at the merge (2):** 8018E378 and
+  8004CC1C, read against the original and found right, but every compared call returns
+  0 and writes nothing. The seven functions left out in round 10 for the start-up
+  window of the test are in (the test compares their stores now).
+- **Reviews:** no behaviour fault in 274 functions. Comment corrections (one in a round
+  10 file: 80075F08 takes three pointers, not a size), one shift written so that it is
+  defined for every input, two argument registers set as the original sets them.
+- **Tools:** `tools/disasm.py` shows addresses taken in the small-data areas
+  (`addi rX, r13, offset`); a writer had worked three of them out wrongly by hand.
+
 ## The test inside a run (2026-12-15)
 
 Round 2 ran three times slower than round 1: five writers testing at once kept the Mac

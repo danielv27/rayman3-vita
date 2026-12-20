@@ -58,9 +58,9 @@ recompiled original. This is the routine.
 which each of those functions is replaced by its recompiled original run in one piece
 (`build/rayman3 --atomic-natives`): the same functions, uninterruptible in both, taking
 their time from the caller's slice in both. Since 2026-12-15 the two keep the same
-clock: **with 1,760 functions both runs reach frame 8000 after the same number of
-instructions, and 511 bytes of memory differ** (and at frame 19000 of the second-map
-run, `--input tests/inputs/second_map_random.txt --frame 19000`: the same count, 1,800
+clock: **with 2,032 functions both runs reach frame 8000 after the same number of
+instructions, and 514 bytes of memory differ** (and at frame 19000 of the second-map
+run, `--input tests/inputs/second_map_random.txt --frame 19000`: the same count, 1,890
 bytes). A stand-in puts back in its caller's frame the return address the plain game
 saves there (run from native code, the original would save the call's end marker). The tool walks the game's threads and says which differing areas are dead
 stack or a waiting thread's saved scratch registers; 20 bytes are neither, in both
@@ -79,8 +79,16 @@ runs, and are the ones listed below. What may differ, and nothing else:
   the callees' frames, and what they leave, fall where the original's do (round 10:
   80195C48 changed a run by 6,682 instructions until it built its 0x10-byte frame, with
   r31 as the original has it during the calls; 800347B0 brought 30 bytes until it wrote
-  the four words its float conversion leaves in its frame). To find which native: the
-  `--native-range FIRST,COUNT` option, halving the range.
+  the four words its float conversion leaves in its frame). Since round 11 every native
+  that calls others builds its frame. The callee of a `g_call` runs with an end marker
+  as its return address, and one that saves its link register would leave the marker in
+  the caller's frame: `g_call` puts back what the original has there, the address after
+  its `bl` (found in the original's code), or the function's own return address when the
+  native has not lowered the stack pointer (round 11: a static initialiser, 801C7E78,
+  brought the marker's top byte into a record at 803B5FB5). To find which native: the
+  `--native-range FIRST,COUNT` option, halving the range; a difference that is already
+  there early is found in seconds with a small `--frame` (2500 is the first that works
+  with the first-level run).
 
 Anything else is a fault to find: a different instruction count means some call took
 another time than the original (a wrong `g_charge` on a path no sample took), a
@@ -222,10 +230,15 @@ original" and path lengths for such a function include the callee's time.
   so that it cannot be ruled out (`pointer`), is not listed in `natives.def`; its code
   stays, with a `NOT LISTED` comment that says why. The check runs at every merge and
   fails if a listed native has such a call. Round 10 held back 51 functions this way;
-  they can come back once guest threads have host stacks of their own.
+  they can come back once guest threads have host stacks of their own. The check reads
+  the source a line at a time: give `g_call` an address or a named constant, on one
+  line; a target passed through a helper's parameter, a struct field or a call that
+  spans two lines is reported as `variable` (and a call inside a helper may be listed
+  under the wrong function's name).
 - **Which branch a call took** cannot be read from the path lengths when they include a
   callee's time. While working, a temporary `fprintf(stderr, ...)` in the native (removed
-  before the commit) shows it.
+  before the commit) shows it; `tools/difftest.py` does not pass the game's output on,
+  so run `build/rayman3 --input SCRIPT --frames N` itself for that.
 
 ## Writing a batch
 
@@ -259,7 +272,12 @@ For a subagent given a list of functions (`build/batch.txt` in its working copy)
   and two paths of one length cannot be told apart by them. With several runs the line
   is that of the run with the most calls; `--input` shows another run's, and prints
   FAIL for a function that run never calls, which is no fault. Write the output to a
-  file in the scratch folder the brief names, and read all of it.
+  file in the scratch folder the brief names, and read all of it. With many agents on
+  one machine a test of all nine runs takes minutes: compare every call one run at a
+  time (`--input`), not in all runs at once. A function tested together with a native
+  caller of the same batch is compared only where recompiled code calls it (test it
+  alone to see all its calls), and the batch list's call counts include a function's
+  calls of itself, which the test does not compare.
 - A function that is never called in the run, or shows nothing (try other frame ranges
   with `--from-frame`/`--to-frame`), or still fails after three real attempts, is taken
   out again (no line in `natives.def`, no code) and reported. So is one whose every
@@ -290,7 +308,9 @@ each most and the first and last frame of it with a call. The calls are counted 
 each whole run (`build/rayman3 --count-calls`): 4,938 of the 9,712 functions are called
 in the three runs of 2026-12-16, and with 775 native, 807 functions of up to 120
 instructions qualified (714 with 899 native) (2,402 with `--any-callee`, which also lists functions that call
-ones not native yet).
+ones not native yet). Before round 11 (1,760 native), of the 1,662 candidates of up to
+200 instructions with `--any-callee`, 968 had a callee that can switch threads and 273
+one that calls through a pointer (`tools/g_call_check.py`'s walk): 421 could be written.
 
 Functions that call others come after the ones they call, for now. That order is a
 choice, not a need: a native function may call recompiled code. What stops native code
@@ -450,4 +470,7 @@ What a native function is not held to, as of 2026-12-15 (each was raised by a re
   do make all agree and a reviewer has read every other path against the original.
   A function whose calls in the run do nothing at all (a list that is always empty, a
   value that is always already set) is left out until a run exercises it; four were in
-  round 3 (80135554, 8013EE9C, 801637C8, 8008F5E0).
+  round 3 (80135554, 8013EE9C, 801637C8, 8008F5E0). A result counts as doing something
+  only if it varies or is written somewhere: a function that returns 0 on every call,
+  writes nothing, and whose callers only branch on that 0, does nothing (8018E378 and
+  8004CC1C in round 11: written, read against the original, and kept unlisted).

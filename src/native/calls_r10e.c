@@ -33,7 +33,7 @@ enum {
     GET_BYTE_805D877C_8005E9D0 = 0x8005E9D0,  // GetByte805D877C
     GET_WORD4_8006C4CC = 0x8006C4CC,          // (p) -> the word at p + 4
     GET_WORD0_8006C4D4 = 0x8006C4D4,          // (p) -> the word at p
-    COPY_80075F08 = 0x80075F08,               // (dst, src, n), not native yet
+    COPY_80075F08 = 0x80075F08,               // (out, a, b), three pointers; not native yet
     VEC4_SCALE_VEC3_W1_80077BB8 = 0x80077BB8, // Vec4_ScaleVec3W1
     CALLEE_8007A230 = 0x8007A230,             // not native yet
     HALF2_SET_TO_99_80085634 = 0x80085634,    // SetHalf2ETo99
@@ -313,8 +313,9 @@ void CallForRecordsWithKey_80093E58(void) {
 // of 0x54-byte entries at 80437E38): 0 when k is 0 or 0x32 (full); else
 // Copy80075F08 (entry k, entry k - 1, n) (r6 = k * 0x54 as the original leaves it),
 // then k is read again and set to k + 1, the word at 805D8AB8 = entry k (the new top),
-// and the result is 1. So it pushes a copy of the top entry, n perhaps the size to
-// copy; a guess from the callee's arguments. Caller: 80096A40 (in 80096A30). Time: 13
+// and the result is 1. The callee takes three pointers (out, a, b) and combines a and b
+// into out (it reads the first word of each as a kind; with kind 1 in one it copies the
+// other), so n is a pointer to an entry, not a size. Caller: 80096A40 (in 80096A30). Time: 13
 // for k 0, 15 for k 0x32; else 6, 2, 13 before the call, 12 and 5.
 void StackPushEntry_80095208(void) {
     uint32_t n = G_ARG(0);
