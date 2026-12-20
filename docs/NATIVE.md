@@ -192,13 +192,21 @@ original" and path lengths for such a function include the callee's time.
 - **Time.** Charge the caller's own instructions only, by block, as the generated code
   does (`ctx->downcount -= N` in `gen/dolrecomp/generated/chunks/`); the callee passes
   its own time. The block with the `bl` is charged before the call.
-- **The stack frame** (`stwu r1`, the saved link register, saved registers) is not
-  reproduced: it is below the caller's stack pointer, or in the link-register slot the
-  test leaves out. Registers the original saves and restores (r14-r31) are simply not
-  touched. The exception is a temporary in the frame whose address goes to a callee:
-  write it at the original's address (the frame's size below the caller's stack
-  pointer, plus its offset), set r1 to the frame for the call as the original has it,
-  and put r1 back on every path (`Vec3TimesMatrix3x3_Safe_800778A8`).
+- **The stack frame** (`stwu r1`, the saved link register, saved registers). A function
+  that calls nothing builds none: its frame is below the caller's stack pointer, or in
+  the link-register slot the test leaves out, and registers the original saves and
+  restores (r14-r31) are simply not touched. A function that calls others builds the
+  original's frame around its calls (since round 11): the back chain at the frame's
+  address, the return address (`g_lr()`) at the caller's sp + 4, each saved register in
+  its slot, r1 at the frame during the calls, every callee-saved register the original
+  changes holding during a call what the original has in it, and any other word the
+  original writes into its frame; r1 and the registers are put back on every path
+  (`StoreWordBehindViaHelpers_80195C48`). The callees' frames, and what they leave in
+  the stack below, then fall where the original's do, and game code does read such
+  words ("Reading the whole-run comparison"). The test does not see the frame; the
+  whole-run comparison does. A temporary in the frame whose address goes to a callee is
+  written at the original's address in the same way
+  (`Vec3TimesMatrix3x3_Safe_800778A8`).
 - **A jump to another function at the end** (`b` instead of `bl`, a tail call) is a call
   whose result is returned as it comes.
 - **An argument on the stack.** A callee may read from its caller's frame (`8002CA7C`
@@ -259,6 +267,10 @@ For a subagent given a list of functions (`build/batch.txt` in its working copy)
   compared calls all do nothing while the others were not compared (the result line
   says how many calls reached hardware and were not compared). The test is never
   loosened or bypassed.
+- Before the commit: `local/venv/bin/python tools/g_call_check.py` on the batch's files;
+  a native with a `switch`, `pointer` or `variable` call is taken out and reported.
+- Every command runs in the foreground. No background jobs, and no waiting loops on
+  `pgrep -f` (such a loop matches its own command line and never ends).
 - At the end: one more test of everything, the output kept; one commit on the batch's
   branch (`git add src/native && git commit`), not pushed, not merged.
 - The report, as plain text: a table with a row per function (address, name, file,
@@ -358,6 +370,11 @@ the original, `local/venv/bin/python tools/disasm.py ADDRESS`, on every path:
   right; count the others yourself. The recompiled reference under
   `gen/dolrecomp/generated/chunks/` shows the amount per block (`ctx->downcount -= N`;
   `python3 tools/blocks.py ADDRESS --callers` prints them, and the function's callers);
+- for a function that calls others: the frame it builds around its calls, against the
+  original's prologue, body and epilogue (size, back chain, return address, each saved
+  register's slot, what r14-r31 hold during each call, everything put back on every
+  path). No test covers it; and that no `g_call` target can switch threads
+  (`tools/g_call_check.py FILES` may be run, it changes nothing);
 - the comments: do they claim what the disassembly does not show?
 
 Do not edit, build, commit or run tests (the machine is shared). Report, in this order:
