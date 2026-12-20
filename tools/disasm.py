@@ -5,7 +5,8 @@ Usage: local/venv/bin/python tools/disasm.py START [END | +COUNT]   (run from th
   START, END   hex addresses or function names; END defaults to the end of the function
   +COUNT       number of instructions
 Loads and stores through r2 and r13 (the small-data areas) are shown with the address
-they reach; for r2, where the program's constants are, with the value too.
+they reach; for r2, where the program's constants are, with the value too. An address
+taken there (addi rX, r13, offset) is shown as well.
 Needs capstone (docs/TOOLCHAIN.md).
 """
 import pathlib
@@ -78,6 +79,12 @@ def main():
                     text += f" = {value:08X} ({struct.unpack('>f', struct.pack('>I', value))[0]!r})"
                 else:
                     text += f" = {value:08X}"
+        # An address taken in a small-data area (addi rX, r13, offset).
+        taken = decoded and decoded.mnemonic in ("addi", "subi") and \
+            re.fullmatch(r"\w+, (r2|r13), (-?0x[0-9a-f]+|-?\d+)", decoded.op_str)
+        if taken:
+            offset = int(taken[2], 0) * (-1 if decoded.mnemonic == "subi" else 1)
+            text += f"    ; {(SDA2_BASE if taken[1] == 'r2' else SDA_BASE) + offset:08X}"
         print(f"{addr:08X}  {word:08X}  {text}")
 
 

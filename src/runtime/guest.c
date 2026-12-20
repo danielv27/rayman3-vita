@@ -33,6 +33,11 @@ static unsigned call_depth;        // nesting of g_call
 static const char *stop_reason;
 static bool failed;
 static uint32_t native_entry;  // the function a native replacement was entered for
+// The native game function that is running (the innermost one; R3_FN_COUNT: none), the
+// stack pointer it was entered with, and where in its original the search for the next
+// call it makes starts (g_call).
+static unsigned native_running = R3_FN_COUNT;
+static uint32_t native_sp, native_cursor;
 static uint32_t bypass_addr;  // g_call_original: skip the replacement once at this address
 static bool diffing;        // a function is being compared with its native version (--difftest)
 static bool diff_hardware;  // ... and has reached hardware registers
@@ -264,7 +269,11 @@ int r3_fn_enter(CPUState *ctx, unsigned index) {
         game_native_depth += game_native[index];
         if (game_native[index] && uses_float_registers(index))
             need_float_registers();
+        unsigned outer = native_running;
+        uint32_t outer_sp = native_sp, outer_cursor = native_cursor;
+        native_running = game_native[index] ? index : R3_FN_COUNT, native_sp = cpu.gpr[1], native_cursor = addr;
         natives[index]();
+        native_running = outer, native_sp = outer_sp, native_cursor = outer_cursor;
         game_native_depth -= game_native[index];
         ctx->pc = ctx->lr & ~3u;
         return 1;
@@ -1168,7 +1177,11 @@ static int diff_call(CPUState *ctx, unsigned index) {
     cpu = before;
     instructions = clock;
     written = diff_flags_b;
+    unsigned outer = native_running;
+    uint32_t outer_sp = native_sp, outer_cursor = native_cursor;
+    native_running = index, native_sp = cpu.gpr[1], native_cursor = t->addr;
     t->fn();
+    native_running = outer, native_sp = outer_sp, native_cursor = outer_cursor;
     uint64_t took_b = instructions + (uint64_t)(slice_length - cpu.downcount) - clock;
     CPUState after_b = cpu;
 
@@ -1289,7 +1302,67 @@ int r3_difftest_report(void) {
     return failed;
 }
 
-void g_call(uint32_t addr) { call_guest(addr, false); }
+// The return address the original of the running native function has in its link
+// register when it calls `target`: the instruction after its `bl target`, or, for a jump
+// to it at the end (`b target`), the function's own return address. The original is
+// searched from the last call found onwards and then from its start, so that two calls
+// of one function, one after the other, get their own addresses; where a branch decides
+// between two calls of one function, the first in the code is taken. 0: no such call.
+static uint32_t original_return_address(uint32_t target, uint32_t own_lr) {
+    if (native_running >= R3_FN_COUNT)
+        return 0;
+    uint32_t start = r3_fn_addr[native_running];
+    uint32_t end = native_running + 1 < R3_FN_COUNT ? r3_fn_addr[native_running + 1] : start + 4;
+    if (native_cursor < start || native_cursor >= end)
+        native_cursor = start;
+    uint32_t at = native_cursor;
+    do {
+        const uint8_t *p = g_ptr(at, 4);
+        if (!p)
+            return 0;
+        uint32_t word = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+        uint32_t offset = word & 0x03FFFFFCu;
+        if (offset & 0x02000000u)
+            offset |= 0xFC000000u;
+        if (word >> 26 == 18 && !(word & 2) && at + offset == target) {  // b or bl, relative
+            native_cursor = at + 4 < end ? at + 4 : start;
+            return word & 1 ? at + 4 : own_lr;
+        }
+        at = at + 4 < end ? at + 4 : start;
+    } while (at != native_cursor);
+    return 0;
+}
+
+// The callee runs with call_guest's end marker as its return address, and one that saves
+// its link register leaves the marker in its caller's frame (sp + 4); so may a register
+// (r0, from the callee's epilogue). The original has there the address after its `bl`
+// when it has a frame of its own, and its own return address (saved by its prologue, or
+// passed on by a jump at its end) when the native function has not lowered the stack
+// pointer. Game code reads such words out of dead stack (docs/NATIVE.md, "Reading the
+// whole-run comparison": round 11, a byte at 803B5FB5), so what the original has there is
+// put back, not through the write log: it is not a write of the function's.
+void g_call(uint32_t addr) {
+    uint32_t sp = cpu.gpr[1], lr = cpu.lr;
+    uint8_t *slot = g_ptr(sp + 4, 4);
+    bool marked = slot && g_read32(sp + 4) == CALL_SENTINEL;
+    uint32_t gpr[32];
+    memcpy(gpr, cpu.gpr, sizeof gpr);
+    call_guest(addr, false);
+    if (native_running >= R3_FN_COUNT)
+        return;
+    bool slot_left = slot && !marked && g_read32(sp + 4) == CALL_SENTINEL, register_left = false;
+    for (int i = 0; i < 32; i++)
+        register_left |= cpu.gpr[i] == CALL_SENTINEL && gpr[i] != CALL_SENTINEL;
+    if (!slot_left && !register_left)
+        return;
+    uint32_t after_call = original_return_address(addr, lr);
+    uint32_t saved = sp == native_sp ? lr : after_call;
+    if (slot_left && saved)
+        slot[0] = (uint8_t)(saved >> 24), slot[1] = (uint8_t)(saved >> 16), slot[2] = (uint8_t)(saved >> 8), slot[3] = (uint8_t)saved;
+    for (int i = 0; i < 32 && after_call; i++)
+        if (cpu.gpr[i] == CALL_SENTINEL && gpr[i] != CALL_SENTINEL)
+            cpu.gpr[i] = after_call;
+}
 
 static void need_float_registers(void) {
     if (cpu.msr & MSR_FP)
