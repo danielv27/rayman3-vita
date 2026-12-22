@@ -1779,6 +1779,17 @@ void g_call_from(uint32_t addr, uint32_t site) {
     g_call(addr);
 }
 
+void g_set_cr_bit(int bit, bool on) {
+    uint32_t mask = 0x80000000u >> (bit & 31);
+    cpu.cr = on ? cpu.cr | mask : cpu.cr & ~mask;
+}
+
+void g_dead_end(uint32_t pc) {
+    r3_log("native function %08X: the original loops for ever at %08X; the run ends here",
+           native_running < R3_FN_COUNT ? r3_fn_addr[native_running] : 0, pc);
+    r3_stop("the game has reached a dead end");
+}
+
 static void need_float_registers(void) {
     if (cpu.msr & MSR_FP)
         return;
@@ -1790,8 +1801,14 @@ static void need_float_registers(void) {
     }
     diff_hardware = true;
     // The handler ends by loading the thread's context and returning to srr0: the marker.
+    // Its time goes on the clock, with what the slice has run so far. A call from native
+    // code that is open here took its time off its caller's slice until now and would
+    // put the clock back to where it began when it returns, losing the handler's time
+    // (and, in a stand-in, its own code's before the trap): from here on such a call's
+    // time is on the clock too, as when its thread leaves (call_guest_inside).
     instructions += (uint64_t)(slice_length - cpu.downcount);
     cpu.downcount = slice_length = 0;
+    detached++;
     uint32_t saved_ram_size = cpu.ram_size;
     if (written)
         cpu.ram_size = 0;

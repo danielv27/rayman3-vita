@@ -79,6 +79,19 @@ void g_call(uint32_t addr);
 // call stands for: `site` is the address of that bl (or of the b, for a jump at the
 // end). The differential test's --stack mode shows where this is needed.
 void g_call_from(uint32_t addr, uint32_t site);
+// Sets or clears one bit of the condition register, counted from the left as PowerPC
+// counts them. The one use so far: before a call of a function with a variable argument
+// list the original says with bit 6 whether float arguments are passed (crclr 6: none,
+// crset 6: some), and the callee stores f1-f8 in its frame or not by that bit. A native
+// caller sets the bit as its original does, just before the g_call.
+void g_set_cr_bit(int bit, bool on);
+// A dead end: where the original branches to itself for ever (after it has reported a
+// fatal error, or on a state it never leaves), at `pc`. The recompiled code would spin
+// there, interrupts still being taken, until the run loop's limits end the run. A loop
+// in native code would hang the host with nothing said, so the native calls this in
+// place of the loop: it names the place and asks the run to end. It returns; the
+// native then returns too (its further calls do nothing once the run is ending).
+void g_dead_end(uint32_t pc);
 // Guest time is counted in executed instructions (runtime/guest.c), and the recompiled
 // code counts as it runs. A native function passes as much time as its original would
 // have on the same path, so that the game with native functions keeps in step with the

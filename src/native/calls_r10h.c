@@ -80,12 +80,12 @@ static void close_frame(const Frame *f) {
 // register it read, so it never leaves the loop then (2 a pass). The first pass is
 // charged here. No code in the binary stores to 805D9344 (it is only read, by r13 or by
 // address), so the loop is taken to be unreachable; if it were reached the original
-// would spin forever too.
-static void spin_while_busy(uint32_t busy) {
+// would spin forever, and the native ends the run there (g_dead_end, with the loop's
+// address).
+static void spin_while_busy(uint32_t busy, uint32_t loop) {
     g_charge(2);
     if (busy != 0)
-        for (;;)
-            g_charge(2);
+        g_dead_end(loop);
 }
 
 // 8013CA3C (index, dst) -> 1 or 0. Reads the word at 805D9344, sets the word at
@@ -105,7 +105,7 @@ void CopyTableRecord_8013CA3C(void) {
     g_set_gpr(31, dst);
     uint32_t busy = g_read32(BUSY_805D9344);
     g_write32(BUSY_805D9348, 1);
-    spin_while_busy(busy);
+    spin_while_busy(busy, 0x8013CA5C);
     g_charge(1);
     g_set_gpr(5, busy);
     g_call(TABLE_8050D040_GET_8013C874);
@@ -147,7 +147,7 @@ void CopyTableSlot_8013CC18(void) {
     g_set_gpr(29, dst);
     uint32_t busy = g_read32(BUSY_805D9344);
     g_write32(BUSY_805D9348, 1);
-    spin_while_busy(busy);
+    spin_while_busy(busy, 0x8013CC40);
     int32_t id = (int16_t)G_ARG(1);
     int32_t index = (int16_t)(id / 16);
     g_set_gpr(31, (uint32_t)id);
