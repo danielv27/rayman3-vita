@@ -6,8 +6,10 @@
 // Time: each path's blocks as the generated code charges them
 // (gen/dolrecomp/generated/chunks/); the block with a `bl` is charged before the call,
 // and the callee passes its own time. Stack frames the originals build for their saved
-// registers are below the caller's stack pointer and not reproduced; the one temporary
-// whose address goes to a callee (80139FB8) is written where the original has it.
+// registers are below the caller's stack pointer and not reproduced in the functions
+// that call nothing; those that call others (800EB8EC, 800F74C8, 80139FB8) build the
+// original's frame (docs/NATIVE.md, "The stack frame"), described at each, and the one
+// temporary whose address goes to a callee (80139FB8) is written where the original has it.
 #include <string.h>
 
 #include "guest/guest.h"
@@ -57,12 +59,25 @@ void Vec3_AddScaled_800CBF04(void) {
 // known. r3 is left as the callee leaves it. Time: 11 before the call, 10 after (the
 // function's first block is charged in one generated file and its second in the next).
 // 26 direct callers in 800DDA5C-800E9868.
+// Frame 0x10: the back chain, the return address, r31 and r30 saved at sp - 4 and sp - 8
+// and holding r5 and p during the call.
 void Init_800EB8EC(void) {
     uint32_t p = G_ARG(0), r5 = G_ARG(2);
     g_charge(11);
+    uint32_t sp = g_gpr(1), saved30 = g_gpr(30), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(31, r5);
+    g_write32(sp - 8, saved30);
+    g_set_gpr(30, p);
+    g_set_gpr(1, sp - 0x10);
     g_write8(p + 0x18, 0);
     g_set_gpr(3, p + 4);
     g_call(VEC4_FROM_VEC3_W1_800EB988);
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(1, sp);
     g_charge(10);
     g_write32(p + 0x14, r5);
     g_write32(p + 0, g_read32(WORD_805D9040));
@@ -73,15 +88,23 @@ void Init_800EB8EC(void) {
 // CopyWordsThenStridedBytes_800FF600 (dst, src, 128); any other code, nothing. Time:
 // 0x26B, 14 before the call and 7 after; 0x26A, 17 and 8; above 0x26B, 16; below 0x26A,
 // 19. No direct caller (reached through a pointer).
+// Frame 0x10, on every path: the back chain, the return address, r31 saved at sp - 4 and
+// holding q during the call; the two calls are named by their sites.
 void SwapBufferByCode_800F74C8(void) {
     uint32_t q = G_ARG(1);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(31, q);
+    g_set_gpr(1, sp - 0x10);
     int32_t code = (int32_t)g_read32(q - 0xC);
     if (code == 0x26B) {
         g_charge(14);
         g_set_gpr(3, BUFFER_803F2B40);
         g_set_gpr(4, BUFFER_803F2C40);
         g_set_gpr(5, 0x80);
-        g_call(COPY_WORDS_THEN_STRIDED_BYTES_800FF600);
+        g_call_from(COPY_WORDS_THEN_STRIDED_BYTES_800FF600, 0x800F7528);
         g_charge(7);
     } else if (code > 0x26B) {
         g_charge(16);
@@ -90,12 +113,14 @@ void SwapBufferByCode_800F74C8(void) {
         g_set_gpr(3, BUFFER_803F2C40);
         g_set_gpr(4, BUFFER_803F2B40);
         g_set_gpr(5, 0x80);
-        g_call(COPY_WORDS_THEN_STRIDED_BYTES_800FF600);
+        g_call_from(COPY_WORDS_THEN_STRIDED_BYTES_800FF600, 0x800F750C);
         g_charge(8);
     } else {
         g_charge(19);
     }
     G_RETURN(q);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
 }
 
 // 80116D68 (r3, r4, out) -> r4: stores 0 at out + 0 and 10 at out + 0xC. No call; 6. No
@@ -174,15 +199,22 @@ void SetFourWordsAndCount_80139C10(void) {
 // to test it, 3 to compare, 2 + 2 after) and 5 when it ran off the end (2 + 2 + 1);
 // then 4 before the first call, 4 before the second, 3 before the third and 6 after.
 // Direct callers: 8009408C, 8011FFF0.
+// Frame 0x20, on every path: the back chain, the return address, r31 saved at sp - 4
+// and holding obj during the calls, count at frame + 8.
 void List_SelectNth_80139FB8(void) {
     uint32_t obj = G_ARG(0);
     int32_t n = (int32_t)G_ARG(1);
     uint32_t sp = g_gpr(1), frame = sp - 0x20, count_at = frame + 8;
+    uint32_t saved31 = g_gpr(31);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
     g_write32(count_at, 1);
     if (g_read32(obj + 0x4C) == 0) {
         g_charge(16);
         return;
     }
+    g_set_gpr(31, obj);
     unsigned charge = 12;
     int32_t count = 1;
     uint32_t node = g_read32(obj + 0x48);
@@ -214,6 +246,7 @@ void List_SelectNth_80139FB8(void) {
     g_set_gpr(3, obj);
     g_set_gpr(4, g_read32(count_at));
     g_call(STORE_WORD_80139D20);
+    g_set_gpr(31, saved31);
     g_set_gpr(1, sp);
     g_charge(6);
 }

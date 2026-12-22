@@ -121,12 +121,18 @@ static void publish_top(int32_t depth) {
 // Transform_Init on the pointer in entry 0 (so the bottom entry points to a transform
 // record), then depth = depth + 1 (read again after the call) and the top published.
 // All six direct callers were checked: none reads r3 afterwards. Time: 9 before the
-// call, 15 after.
+// call, 15 after. Frame 0x10: the back chain at sp - 0x10 and the return address at
+// sp + 4.
 void PtrStack_ResetToBase_80095070(void) {
+    uint32_t sp = g_gpr(1);
     g_charge(9);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
     g_write32(PTR_DEPTH, 0);
     g_set_gpr(3, g_read32(PTR_STACK));
+    g_set_gpr(1, sp - 0x10);
     g_call(TRANSFORM_INIT);
+    g_set_gpr(1, sp);
     g_charge(15);
     int32_t depth = (int32_t)g_read32(PTR_DEPTH) + 1;
     g_write32(PTR_DEPTH, (uint32_t)depth);
@@ -152,11 +158,21 @@ void PtrStack_PushBase_800950CC(void) {
 }
 
 // 8009685C (p) -> the word at p + 0x18 if IsNonZero(p), else p (that is, 0). Time: 6
-// before the call; after it 10 when p is not 0, 9 when it is.
+// before the call; after it 10 when p is not 0, 9 when it is. Frame 0x10: the back
+// chain at sp - 0x10, the return address at sp + 4, r31 saved at sp - 4 and holding p
+// during the call.
 void Field18IfNonNull_8009685C(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
     g_charge(6);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(1, sp - 0x10);
+    g_set_gpr(31, p);
     g_call(IS_NON_ZERO);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     if (g_gpr(3) & 0xFF) {
         g_charge(10);
         G_RETURN(g_read32(p + 0x18));

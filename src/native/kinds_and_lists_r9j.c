@@ -5,8 +5,8 @@
 // objects, lists and tables are is not known unless a comment says so.
 //
 // Callers named are all the direct `bl` sites in the binary (tools/blocks.py
-// --callers). The stack frames and saved registers are not reproduced: no temporary in
-// a frame goes to a callee (docs/NATIVE.md). Time: each block as the generated code
+// --callers). The two that call others build the original's stack frame around their
+// calls (since round 12; docs/NATIVE.md, "The stack frame"). Time: each block as the generated code
 // charges it, the block with the `bl` before the call; a callee passes its own.
 #include "guest/guest.h"
 #include "native.h"
@@ -65,9 +65,23 @@ void CopyWordReturnOne_80135044(void) {
 // Time: 11 before the first call, 2 before the second, 3 to the test, then 2 + 2 + 2
 // (byte not 0) or 2 + 2 + 1 (byte 0) around the two calls of the chain again, and 20
 // at the end.
+// Frame 0x20 bytes: r31 saved at +0x1C, r30 at +0x18, r29 at +0x14; r31 = value,
+// r30 = obj, r29 = column during the calls. The chain's second pair of calls is the
+// one at 80133794/8013379C (byte not 0) or at 801337AC/801337B4 (byte 0).
 void StoreInRowColumn_80133750(void) {
     uint32_t column = G_ARG(0), obj = G_ARG(1), value = G_ARG(2);
+    uint32_t sp = g_gpr(1), frame = sp - 0x20;
+    uint32_t saved31 = g_gpr(31), saved30 = g_gpr(30), saved29 = g_gpr(29);
     g_charge(11);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0x1C, saved31);
+    g_set_gpr(31, value);
+    g_write32(frame + 0x18, saved30);
+    g_set_gpr(30, obj);
+    g_write32(frame + 0x14, saved29);
+    g_set_gpr(29, column);
+    g_set_gpr(1, frame);
     g_set_gpr(3, obj);
     g_call(GET_WORD4_8006C4CC);
     g_charge(2);
@@ -77,10 +91,14 @@ void StoreInRowColumn_80133750(void) {
     uint8_t flag = g_read8(g_gpr(3) + 0x14);
     g_charge(2);
     g_set_gpr(3, obj);
-    g_call(GET_WORD4_8006C4CC);
+    g_call_from(GET_WORD4_8006C4CC, flag != 0 ? 0x80133794 : 0x801337AC);
     g_charge(2);
     g_set_gpr(3, g_read32(g_gpr(3) + 0xC));
-    g_call(READ_WORD0_800FF5F8);
+    g_call_from(READ_WORD0_800FF5F8, flag != 0 ? 0x8013379C : 0x801337B4);
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(29, saved29);
+    g_set_gpr(1, sp);
     uint32_t d;
     if (flag != 0) {
         g_charge(2);
@@ -111,9 +129,14 @@ void StoreInRowColumn_80133750(void) {
 // match, 2 for the test that ends the list; then 2, and 1 + 5 when no node matched.
 // Then 1; in the second search the same, 2 + 3 per node and 1 more per miss (2 at the
 // end of the list); 3 before the call and 1 + 5 after it, or 1 + 5 when no node is k.
+// Frame 0x10 bytes, no saved register: the back chain and the return address are written
+// on every path (the original's prologue), r1 is lowered for the call only.
 void FindPairAndLookUp_801380B0(void) {
     uint32_t owner = G_ARG(0), key = G_ARG(1), match = G_ARG(2);
+    uint32_t sp = g_gpr(1);
     g_charge(5);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
     if (owner == 0) {
         g_charge(6);
         G_RETURN(0xFFFFFFFFu);
@@ -161,7 +184,9 @@ void FindPairAndLookUp_801380B0(void) {
             g_set_gpr(3, k);
             g_set_gpr(4, m);
             g_set_gpr(5, G_ARG(3));
+            g_set_gpr(1, sp - 0x10);
             g_call(FIND_VALUE_80138D04);
+            g_set_gpr(1, sp);
             g_charge(1 + 5);
             return;
         }

@@ -13,8 +13,10 @@
 // Callers named are all the direct `bl` sites in the binary (tools/blocks.py
 // --callers). Time: each block as the generated code charges it (tools/blocks.py); the
 // block with a `bl` is charged before the call, and the callee passes its own time.
-// Stack frames are not reproduced, except that 80087B20 lowers the stack pointer by its
-// frame for its calls (see there).
+// The functions that call others build the original's stack frame around their calls
+// (since round 12; docs/NATIVE.md, "The stack frame"): the back chain, the return
+// address, the saved registers in their slots and holding the original's values during
+// the calls, r1 lowered to the frame.
 #include <string.h>
 
 #include "guest/guest.h"
@@ -94,10 +96,27 @@ void InitFloats805D7348_80069EF4(void) {
 // 80077AD4 (in 80077990), sets r3 anew straight after. A 3x4 matrix scaled, by the
 // look of it (a guess). Time: 10 before the first call, 4 before each of the others,
 // 8 after.
+// Frame 0x20 bytes: f31 saved with stfd at +0x18 (8 bytes), r31 at +0x14, r30 at +0x10;
+// during the calls f31 = s (the first half, as fmr sets it), r31 = in, r30 = out.
 void Rows3_ScaleVec3W1_80077B1C(void) {
     uint32_t out = G_ARG(0), in = G_ARG(1);
     double s = g_fpr(1);
+    uint32_t saved31 = g_gpr(31), saved30 = g_gpr(30);
+    uint32_t sp = g_gpr(1), frame = sp - 0x20;
     g_charge(10);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    double f31 = g_fpr(31);
+    uint64_t f31_bits;
+    memcpy(&f31_bits, &f31, sizeof f31_bits);
+    g_write32(frame + 0x18, (uint32_t)(f31_bits >> 32));
+    g_write32(frame + 0x1C, (uint32_t)f31_bits);
+    g_set_fpr(31, s);
+    g_write32(frame + 0x14, saved31);
+    g_set_gpr(31, in);
+    g_write32(frame + 0x10, saved30);
+    g_set_gpr(30, out);
+    g_set_gpr(1, frame);
     g_call(VEC4_SCALE_VEC3_W1_80077BB8);
     for (uint32_t k = 1; k < 3; k++) {
         g_charge(4);
@@ -106,6 +125,10 @@ void Rows3_ScaleVec3W1_80077B1C(void) {
         g_set_gpr(4, in + 16 * k);
         g_call(VEC4_SCALE_VEC3_W1_80077BB8);
     }
+    g_set_fpr(31, f31);
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(1, sp);
     g_charge(8);
 }
 
@@ -162,9 +185,9 @@ void Transform_GetScale_8007AC80(void) {
 // flag, x as it comes) fills three singles in a temporary of this function's frame;
 // then FieldAddress34 (obj + 0xCC) gives target = obj + 0x100, and each of the three
 // singles at target gets the temporary's one added (fadds), each read (target first),
-// added and stored before the next. The stack pointer is lowered by the original's
-// frame (0x20) for both calls and the temporary is at its offset 8, where the
-// original has it (below the caller's stack pointer, so the test does not compare it).
+// added and stored before the next. The original's frame is built (0x20 bytes: the back
+// chain, the return address, r31 saved at +0x1C and = obj during the calls), r1 is at
+// it for both calls, and the temporary is at its offset 8, where the original has it.
 // r3 is left at target, as the original leaves it. Float registers: f1 = the single
 // at target + 8 as read, f0 = the sum stored there (both halves each); the others as
 // the first call leaves them. A velocity added to a position, by the look of it (a
@@ -174,7 +197,12 @@ void AddScaledVec17CToField100_80087B20(void) {
     uint32_t obj = G_ARG(0), flag = G_ARG(1);
     uint32_t sp = g_gpr(1);
     uint32_t frame = sp - 0x20, temp = frame + 8;
+    uint32_t saved31 = g_gpr(31);
     g_charge(9);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0x1C, saved31);
+    g_set_gpr(31, obj);
     g_set_gpr(5, flag);
     g_set_gpr(4, obj);
     g_set_gpr(3, temp);
@@ -183,6 +211,7 @@ void AddScaledVec17CToField100_80087B20(void) {
     g_charge(2);
     g_set_gpr(3, obj + 0xCC);
     g_call(FIELD_ADDRESS34_8002CB28);
+    g_set_gpr(31, saved31);
     g_set_gpr(1, sp);
     g_charge(18);
     uint32_t target = g_gpr(3);

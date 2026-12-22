@@ -253,9 +253,16 @@ void ClearRecords805D258C_8016A6EC(void) {
 // has it), 0.0 at the end; the others as the callee leaves them. Caller: 8017B768 (in
 // 8017B720, the only one). What the record is is not known. Time: 18 before the call,
 // 14 after.
+// Frame 0x10 bytes (since round 12): r31 saved at +0xC and = p during the call.
 void InitRecordWithTransform_80179220(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1), frame = sp - 0x10, saved31 = g_gpr(31);
     g_charge(18);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0xC, saved31);
+    g_set_gpr(31, p);
+    g_set_gpr(1, frame);
     double ten = load_single(TEN_805DBDC8);
     g_write32(p + 0x0, 0);
     g_write32(p + 0x4, 0);
@@ -269,6 +276,8 @@ void InitRecordWithTransform_80179220(void) {
     g_set_fpr_single(0, ten);
     g_set_gpr(3, p + 0x84);
     g_call(TRANSFORM_INIT_80075648);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(14);
     double zero = load_single(ZERO_805DBDCC);
     uint32_t zero_bits = g_read32(ZERO_805DBDCC);

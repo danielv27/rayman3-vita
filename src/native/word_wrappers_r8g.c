@@ -8,10 +8,11 @@
 // Time (docs/NATIVE.md, "A function that calls other functions"): each function's own
 // blocks only, as the generated code charges them; the block with a call is charged
 // before it, the callee passes its own time; the `mtlr` counts 2. Callers named are
-// every direct `bl` site in the binary (tools/blocks.py --callers). Stack frames and
-// saved registers are not reproduced, except the temporaries whose addresses go to a
-// callee (8018D914, 8018FBD4): they sit at the original's addresses in the original's
-// frame, and r1 is set to that frame for the calls. None has a float instruction.
+// every direct `bl` site in the binary (tools/blocks.py --callers). Each builds the
+// original's stack frame on every path (docs/NATIVE.md, "The stack frame"): back chain,
+// return address, saved registers and the temporaries whose addresses go to a callee
+// (8018D914, 8018FBD4) at the original's addresses, r1 at the frame during the calls.
+// None has a float instruction.
 #include <stdbool.h>
 
 #include "guest/guest.h"
@@ -47,27 +48,54 @@ enum {
     PAIR_805D9730 = 0x805D9730,  // two words (.sbss, r13 - 0x5850), as in reads_r7e.c
 };
 
+// stwu r1, -size(r1) and the return address at sp + 4, as the prologue writes them;
+// r1 = the frame. Returns the caller's sp.
+static uint32_t enter_frame(uint32_t size) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - size);
+    return sp;
+}
+
+// stw rN to its slot.
+static void save_reg(int n, uint32_t slot) { g_write32(slot, g_gpr(n)); }
+
+// lwz rN from its slot, as the epilogue does.
+static void load_reg(int n, uint32_t slot) { g_set_gpr(n, g_read32(slot)); }
+
 // Calls `callee` with r3 and r4 as given and returns the original r3: 6 before, 7 after.
+// Frame 0x10: back chain, return address, r31 at +0xC (r31 = r3 during the call).
 static void call_return_self(uint32_t callee) {
     uint32_t self = G_ARG(0);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, self);
     g_charge(6);
     g_call(callee);
     g_charge(7);
     G_RETURN(self);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
 }
 
 // 80189F34 (p, q) -> p: reads the word at q and passes it to StoreWord (p, word) in r4
 // (left there, as the original leaves it). The same code as the group of 80188AC4 in
 // word_wrappers_r3e.c. 11 callers: 80189D10, 80189FDC, 8018A028, 8018A03C, 80193950,
 // 80193ABC, 80193B30, 80193D48, 8019435C, 801943CC, 80194410. Time: 7 before the call,
-// 7 after.
+// 7 after. Frame 0x10: back chain, return address, r31 at +0xC (r31 = p during the call).
 void CopyViaStoreWordReturnSelf_80189F34(void) {
     uint32_t self = G_ARG(0);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, self);
     g_charge(7);
     g_set_gpr(4, g_read32(G_ARG(1)));
     g_call(STORE_WORD_801875A4);
     g_charge(7);
     G_RETURN(self);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
 }
 
 // 8018A0CC (p, value) -> p: StoreWord (p, value). Callers: 8018A0B4, 8018A124, 80193BA8,
@@ -91,32 +119,47 @@ void StoreWordReturnSelf_8018FA9C(void) { call_return_self(STORE_WORD_801875A4);
 // which is where; if that is not null, the word at src is stored at it. Returns p. (A
 // one-word object built in place at `where` as a copy of the one at src, by the shape:
 // the 4 reads as the object's size. The same code as ConstructCopyInPlace_80192BA0
-// with the arguments one register on.) The original also stores its frame address in
-// its own frame, below the caller's stack pointer; that is not reproduced. Caller:
+// with the arguments one register on.) Caller:
 // 8018B318 (in 8018B2B4). Time: 9 before the call, then 2, 3 for the store, 9 at the
 // end: 20 or 23.
+// Frame 0x30, as the original's: back chain, return address, r31 at +0x2C and r30 at
+// +0x28 (r31 = the frame's address, r30 = src during the call); when p is not null the
+// frame's address is also stored at +0x1C, before the store at p.
 void ConstructCopyInPlace_8018A960(void) {
     uint32_t src = G_ARG(2);
+    uint32_t sp = enter_frame(0x30), frame = sp - 0x30;
+    save_reg(31, frame + 0x2C);
+    g_set_gpr(31, frame);
+    save_reg(30, frame + 0x28);
+    g_set_gpr(30, src);
     g_charge(9);
     g_set_gpr(3, 4);
     g_call(RETURN_SECOND_ARG_801861D4);
     uint32_t p = g_gpr(3);
     if (p != 0) {
         g_charge(14);
-        g_write32(p, g_read32(src));
+        uint32_t word = g_read32(src);
+        g_write32(frame + 0x1C, frame);
+        g_write32(p, word);
     } else {
         g_charge(11);
     }
+    load_reg(31, frame + 0x2C);
+    load_reg(30, frame + 0x28);
+    g_set_gpr(1, sp);
 }
 
 // 8018B5BC (p, q) -> 1 when the words at p and q differ, 0 when they are equal: the
 // low byte of WordsEqual_8018B5E8 (p, q), turned round. Callers: 8018855C (in
 // 80188494), 8018B548 (in 8018B4E8). Time: 4 before the call, 8 after.
+// Frame 0x10: back chain, return address.
 void WordsDiffer_8018B5BC(void) {
+    uint32_t sp = enter_frame(0x10);
     g_charge(4);
     g_call(WORDS_EQUAL_8018B5E8);
     g_charge(8);
     G_RETURN((g_gpr(3) & 0xFF) == 0 ? 1 : 0);
+    g_set_gpr(1, sp);
 }
 
 // 8018D914 (out, tree, key) -> out: a find in the ordered tree at `tree`; key points to
@@ -134,21 +177,32 @@ void WordsDiffer_8018B5BC(void) {
 // Time: 12 + 3 + 4 + 3 + 2 before the branch; then when it equals end 1 + 2 + 3, 2, 2
 // and 9 (43 in all); when key is less 2, 1, 4, 2, 1, then 2 + 3, 2, 2 and 9 (52); when
 // it is found 2, 1, 4, 2, then 2 + 1, 2 and 9 (47).
+// The rest of the frame as the original's: back chain, return address, r31 at +0x2C,
+// r30 +0x28, r29 +0x24, r28 +0x20 (r30 = key, r29 = tree, r28 = out during the calls;
+// r31 = 0 from the third call on, 1 once the result is end). The two callees called
+// twice name their sites.
 void TreeFind_8018D914(void) {
     uint32_t out = G_ARG(0), tree = G_ARG(1), key = G_ARG(2);
-    uint32_t sp = g_gpr(1), frame = sp - 0x30;
-    g_set_gpr(1, frame);
+    uint32_t sp = enter_frame(0x30), frame = sp - 0x30;
+    save_reg(31, frame + 0x2C);
+    save_reg(30, frame + 0x28);
+    g_set_gpr(30, key);
+    save_reg(29, frame + 0x24);
+    g_set_gpr(29, tree);
+    save_reg(28, frame + 0x20);
+    g_set_gpr(28, out);
     g_charge(12);
     g_set_gpr(3, frame + 0x10);
     g_call(LOWER_BOUND_TO_OUT_8018DA10);
     g_charge(3);
     g_set_gpr(3, frame + 0x14);
     g_set_gpr(4, frame + 0x10);
-    g_call(COPY_VIA_STORE_8018D54C);
+    g_call_from(COPY_VIA_STORE_8018D54C, 0x8018D94C);
     g_charge(4);
     g_set_gpr(4, tree);
     g_set_gpr(3, frame + 0xC);
-    g_call(COPY_WORD_VIA_HELPERS_8018D6A8);
+    g_set_gpr(31, 0);
+    g_call_from(COPY_WORD_VIA_HELPERS_8018D6A8, 0x8018D95C);
     g_charge(3);
     g_set_gpr(3, frame + 0x14);
     g_set_gpr(4, frame + 0xC);
@@ -174,13 +228,15 @@ void TreeFind_8018D914(void) {
         if (use_end)
             g_charge(1);
     }
+    if (use_end)
+        g_set_gpr(31, 1);
     g_charge(2);
     uint32_t source;
     if (use_end) {
         g_charge(3);
         g_set_gpr(4, tree);
         g_set_gpr(3, frame + 8);
-        g_call(COPY_WORD_VIA_HELPERS_8018D6A8);
+        g_call_from(COPY_WORD_VIA_HELPERS_8018D6A8, 0x8018D9AC);
         g_charge(2);
         source = frame + 8;
     } else {
@@ -190,7 +246,11 @@ void TreeFind_8018D914(void) {
     g_charge(2);
     g_set_gpr(4, source);
     g_set_gpr(3, out);
-    g_call(COPY_VIA_STORE_8018D54C);
+    g_call_from(COPY_VIA_STORE_8018D54C, 0x8018D9C0);
+    load_reg(31, frame + 0x2C);
+    load_reg(30, frame + 0x28);
+    load_reg(29, frame + 0x24);
+    load_reg(28, frame + 0x20);
     g_set_gpr(1, sp);
     g_charge(9);
 }
@@ -199,10 +259,12 @@ void TreeFind_8018D914(void) {
 // gives 0, 0 gives 1, 2 gives 2, and any other value (compared as signed) comes back as
 // it is. What the word means is not known. Callers: 80039908, 8003ADA4, 80061C14,
 // 80061C54, 80066694. Time: 4 before the call; after it 9 for 1, 12 for 0 and for 2,
-// 10 for 3 and above, 11 for a negative value.
+// 10 for 3 and above, 11 for a negative value. Frame 0x10: back chain, return address.
 void GetWord805D9948_Swap01_8018F738(void) {
+    uint32_t sp = enter_frame(0x10);
     g_charge(4);
     g_call(GET_WORD_805D9948_80190000);
+    g_set_gpr(1, sp);
     int32_t value = (int32_t)g_gpr(3);
     if (value == 1) {
         g_charge(9);
@@ -226,10 +288,10 @@ void GetWord805D9948_Swap01_8018F738(void) {
 // whose first argument (the address of a slot in the original's 0x10-byte frame) it
 // does not read. The same code as AddressPlus10Via8018E024_8018D9E4. Callers: 8018FB6C
 // (in 8018FB04), 8018FC7C (in 8018FC40). Time: 7 before the call, 5 after.
+// Frame 0x10: back chain, return address; the slot at +8 is not written.
 void AddressPlus10Via8018F9F4_8018FBD4(void) {
     uint32_t p = G_ARG(0);
-    uint32_t sp = g_gpr(1), frame = sp - 0x10;
-    g_set_gpr(1, frame);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
     g_charge(7);
     g_set_gpr(3, frame + 8);
     g_set_gpr(4, p + 0x10);
@@ -239,12 +301,14 @@ void AddressPlus10Via8018F9F4_8018FBD4(void) {
 }
 
 // 8018FCC8 (p) -> the word at p (ReadWord_8018FACC), plus 4. Caller: 8018FC58 (in
-// 8018FC40). Time: 4 before the call, 6 after.
+// 8018FC40). Time: 4 before the call, 6 after. Frame 0x10: back chain, return address.
 void ReadWordPlus4_8018FCC8(void) {
+    uint32_t sp = enter_frame(0x10);
     g_charge(4);
     g_call(READ_WORD_8018FACC);
     g_charge(6);
     G_RETURN(g_gpr(3) + 4);
+    g_set_gpr(1, sp);
 }
 
 // 80190428 (p) -> p: SetWord80236E68_80190480 (p) stores 80236E68 at p; then 80236E58
@@ -255,11 +319,13 @@ void ReadWordPlus4_8018FCC8(void) {
 // 80191E6C. Time: 6 before the call, 17 after.
 // The original saves r31 in its frame, at the caller's stack pointer - 4, and the game
 // later copies a byte of that dead word into data (805D6CBD): the whole-run comparison
-// showed the byte, and writing the saved word here too removes it (2026-12-16; of the
-// frame's three writes, only this one matters). The test does not compare dead stack.
+// showed the byte (2026-12-16). Frame 0x10, as the original's: back chain, return
+// address, r31 at +0xC (that word; r31 = p during the call).
 void Object1C_Start_80190428(void) {
     uint32_t p = G_ARG(0);
-    g_write32(g_gpr(1) - 4, g_gpr(31));
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, p);
     g_charge(6);
     g_call(SET_WORD_80236E68_80190480);
     g_charge(17);
@@ -267,6 +333,8 @@ void Object1C_Start_80190428(void) {
     for (uint32_t offset = 4; offset <= 0x18; offset += 4)
         g_write32(p + offset, 0);
     G_RETURN(p);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
 }
 
 // 80191ABC (node): DListInsertBefore_801906AC (node, head) with head = 805D6EA4 when
@@ -275,27 +343,34 @@ void Object1C_Start_80190428(void) {
 // the callee leaves it, which is node (it does not change r3). Callers: 80185778 (in
 // 80185748), 801858E8 (in 8018584C), 80191B48 and 80191B7C (in 80191B00). Time: 6 + 3
 // before the call; after it 1 + 5 for -1, 5 otherwise.
+// Frame 0x10: back chain, return address. The two calls name their sites.
 void AddToListByField1C_80191ABC(void) {
     uint32_t node = G_ARG(0);
+    uint32_t sp = enter_frame(0x10);
     if (g_read32(node + 0x1C) == 0xFFFFFFFF) {
         g_charge(9);
         g_set_gpr(4, LIST_805D6EA4);
-        g_call(DLIST_INSERT_BEFORE_801906AC);
+        g_call_from(DLIST_INSERT_BEFORE_801906AC, 0x80191ADC);
         g_charge(6);
     } else {
         g_charge(9);
         g_set_gpr(4, LIST_805D6E3C);
-        g_call(DLIST_INSERT_BEFORE_801906AC);
+        g_call_from(DLIST_INSERT_BEFORE_801906AC, 0x80191AEC);
         g_charge(5);
     }
+    g_set_gpr(1, sp);
 }
 
 // 80192964 (p, q) -> p: x = ReadWordVia80192C7C_801929A4 (q), the word at q; then the
 // word at x is read and stored at p by StoreWordReturnP_801929C4 (p, word), whose
 // result, p, is returned as it comes. Callers: 801926DC, 8019285C, 80192ED4, 80192FB4,
 // 801930A0. Time: 7 before the first call, 4 before the second, 6 after.
+// Frame 0x10: back chain, return address, r31 at +0xC (r31 = p during the calls).
 void CopyWordBehind_80192964(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, p);
     g_charge(7);
     g_set_gpr(3, G_ARG(1));
     g_call(READ_WORD_VIA_80192C7C_801929A4);
@@ -303,17 +378,22 @@ void CopyWordBehind_80192964(void) {
     g_set_gpr(4, g_read32(g_gpr(3)));
     g_set_gpr(3, p);
     g_call(STORE_WORD_RETURN_P_801929C4);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
     g_charge(6);
 }
 
 // 80192B78 (unused, p, q) -> p: ConstructCopyInPlace_80192BA0 (p, q), called with r5
 // still holding q; its result is returned as it comes. Caller: 80192A48 (in 801929F4).
-// Time: 6 before the call, 5 after.
+// Time: 6 before the call, 5 after. Frame 0x10: back chain, return address.
 void CallConstructCopyInPlace_80192B78(void) {
-    g_charge(6);
+    uint32_t sp = g_gpr(1);
     g_set_gpr(3, g_gpr(4));
     g_set_gpr(4, g_gpr(5));
+    enter_frame(0x10);
+    g_charge(6);
     g_call(CONSTRUCT_COPY_IN_PLACE_80192BA0);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
@@ -322,8 +402,12 @@ void CallConstructCopyInPlace_80192B78(void) {
 // called with the other registers as the first callee leaves them. The same code as
 // LowerBoundToOut_8018DA10 for another tree. Caller: 80192D10 (in 80192CE4). Time: 8
 // before the first call, 3 before the second, 6 after.
+// Frame 0x10: back chain, return address, r31 at +0xC (r31 = out during the calls).
 void LowerBoundToOut_80192DB4(void) {
     uint32_t out = G_ARG(0), tree = G_ARG(1), key = G_ARG(2);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, out);
     g_charge(8);
     g_set_gpr(3, tree);
     g_set_gpr(4, key);
@@ -333,15 +417,20 @@ void LowerBoundToOut_80192DB4(void) {
     g_set_gpr(4, node);
     g_set_gpr(3, out);
     g_call(STORE_WORD_RETURN_P_801929C4);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
     g_charge(6);
 }
 
 // 80194C2C (p) -> 1 when the two words at p equal the two at 805D9730, else 0:
 // WordPairEqual_8018E618 (p, 805D9730), its result returned as it comes. Caller:
 // 80194BDC (in 80194BC4), with p = an object + 4. Time: 5 before the call, 5 after.
+// Frame 0x10: back chain, return address.
 void EqualsPair805D9730_80194C2C(void) {
+    uint32_t sp = enter_frame(0x10);
     g_charge(5);
     g_set_gpr(4, PAIR_805D9730);
     g_call(WORD_PAIR_EQUAL_8018E618);
+    g_set_gpr(1, sp);
     g_charge(5);
 }

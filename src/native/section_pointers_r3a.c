@@ -29,10 +29,12 @@ enum {
     TABLE_804DD728 = 0x804DD728,
 };
 
-static void round_up_to_4(uint32_t addr) {
+// The original calls it from four places: site is the address of the bl this call
+// stands for (g_call_from).
+static void round_up_to_4(uint32_t addr, uint32_t site) {
     g_set_gpr(3, addr);
     g_set_gpr(4, 4);
-    g_call(ROUND_UP_WORD_TO_MULTIPLE);
+    g_call_from(ROUND_UP_WORD_TO_MULTIPLE, site);
 }
 
 // 8005AE58: takes the address of a block's header (r3) and sets the thirteen words from
@@ -45,8 +47,13 @@ static void round_up_to_4(uint32_t addr) {
 // as in the original. All arithmetic wraps at 32 bits.
 // Time: 37 before the first call, 19, 23 and 17 before the next three, 5 at the end
 // (each `mulli` counts 3, each `mullw` 5).
+// Frame 0x10 bytes: the back chain and the return address, no saved register.
 void Block805D8740_LayOut_8005AE58(void) {
     uint32_t header = G_ARG(0);
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
     g_charge(37);
     uint32_t at = header + 0x3C;
     g_write32(HEADER, header);
@@ -62,7 +69,7 @@ void Block805D8740_LayOut_8005AE58(void) {
     uint32_t lo = g_read16(header + 0x1C);
     uint32_t hi = g_read16(header + 0x1E);
     g_write32(PART_58, next + (hi - lo) * 14u);
-    round_up_to_4(PART_58);
+    round_up_to_4(PART_58, 0x8005AED0u);
 
     g_charge(19);
     header = g_read32(HEADER);
@@ -71,7 +78,7 @@ void Block805D8740_LayOut_8005AE58(void) {
     uint32_t e = g_read16(header + 0xE);
     uint32_t a = g_read16(header + 0xA);
     g_write32(PART_50, at + e * a * 2u);
-    round_up_to_4(PART_50);
+    round_up_to_4(PART_50, 0x8005AF0Cu);
 
     g_charge(23);
     header = g_read32(HEADER);
@@ -82,14 +89,15 @@ void Block805D8740_LayOut_8005AE58(void) {
     at += e * (hi - lo) * 4u;
     g_write32(PART_4C, at);
     g_write32(PART_48, at + g_read32(header + 0x14) * 14u);
-    round_up_to_4(PART_48);
+    round_up_to_4(PART_48, 0x8005AF50u);
 
     g_charge(17);
     header = g_read32(HEADER);
     at = g_read32(PART_48) + g_read16(header + 0x18) * 12u;
     g_write32(PART_44, at);
     g_write32(PART_40, at + g_read16(header + 0x28) * 0x26u);
-    round_up_to_4(PART_40);
+    round_up_to_4(PART_40, 0x8005AF84u);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
@@ -112,11 +120,19 @@ void Block805D8740_Select_8005E7E8(void) {
 // 803E7C70) at +4 of entry r4 of the pointer table that is entry r3 of the table at
 // 804DD728. The entry's address is read before the call. Index scaling wraps at 32 bits.
 // Time: 11 before the call, 7 after it.
+// Frame 0x10 bytes: the back chain, the return address, r31 saved at +0xC; r31 = the
+// entry during the call.
 void Table804DD728_SetField4_8005AD1C(void) {
     uint32_t i4 = G_ARG(0) << 2, j4 = G_ARG(1) << 2;
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
     g_charge(11);
     uint32_t inner = g_read32(TABLE_804DD728 + i4);
     uint32_t entry = g_read32(inner + j4);
+    g_set_gpr(31, entry);
+    g_set_gpr(1, sp - 0x10);
     // Registers as the original leaves them at the call (the callee reads none of them).
     g_set_gpr(3, inner);
     g_set_gpr(5, 0x804E0000);
@@ -124,4 +140,6 @@ void Table804DD728_SetField4_8005AD1C(void) {
     g_call(GET_WORD_803E7C70);
     g_charge(7);
     g_write32(entry + 4, g_gpr(3));
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
 }

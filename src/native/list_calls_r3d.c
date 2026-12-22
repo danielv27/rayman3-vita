@@ -4,8 +4,8 @@
 // What the chain, its nodes and the marker are is not established.
 //
 // Original: 801875AC (32 instructions). Time is charged as the recompiled original
-// charges it, block by block; the callee passes its own. The stack frame and the saved
-// r31 are not reproduced (docs/NATIVE.md).
+// charges it, block by block; the callee passes its own. The original's stack frame is
+// built (docs/NATIVE.md, "The stack frame").
 #include "guest/guest.h"
 #include "native.h"
 
@@ -22,8 +22,16 @@ enum {
 // at p equals next, stores next at p. All its call sites (nine) set r3 afresh after it.
 // Time: on the call path 12 before the call and 8 after; otherwise 17, 3 for each pass
 // of the loop, 3, 1 if the last store is made, and 6.
+// Frame 0x10 bytes (on both paths): the back chain, the return address, r31 saved at
+// +0xC; r31 = p during the call.
 void ChainStep_801875AC(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(1, sp - 0x10);
+    g_set_gpr(31, p);
     uint32_t node = g_read32(p);
     uint32_t link = g_read32(node + 0x8);
     if (link != CHAIN_END_80238FC8) {
@@ -33,6 +41,8 @@ void ChainStep_801875AC(void) {
         g_call(FIND_LINK_TO_80238FC8);
         g_charge(8);
         g_write32(p, g_gpr(3));
+        g_set_gpr(31, saved31);
+        g_set_gpr(1, sp);
         return;
     }
     unsigned charge = 17;
@@ -50,4 +60,6 @@ void ChainStep_801875AC(void) {
         g_write32(p, next);
     }
     g_charge(charge + 6);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
 }

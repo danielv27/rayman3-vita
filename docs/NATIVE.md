@@ -44,14 +44,16 @@ recompiled original. This is the routine.
    game then goes on with the original's outcome, so testing does not change the run
    (checked: the state at frame 8000 is the same byte for byte with and without it). A write that stores the value
    already there still counts: writes are recorded, not inferred from what changed.
-   For a function that calls others, add `--stack`: the test then also compares what is
-   written to the stack below the caller's stack pointer, which is the function's own
-   frame and its callees' frames ("The stack frame", below). A function that calls
-   others is not merged without it.
+   For a function whose original calls others, the test also compares what is written
+   to the stack below the caller's stack pointer, which is the function's own frame and
+   its callees' frames ("The stack frame", below; `--no-stack` leaves that out, as
+   before round 12).
 6. **Count it:** `python3 tools/difftest.py --write-progress` rewrites
    `docs/PROGRESS.md` when every function passes. `ctest` runs the same tests with fewer samples
    (`native_functions`).
-7. **Look at the whole run** now and then: `python3 tools/native_run_diff.py` plays the
+7. **Look at the whole run** now and then: `python3 tools/native_runs.py` plays every
+   recorded run to its end with the native functions (a function that makes the game
+   stand still is found here and nowhere else), and `python3 tools/native_run_diff.py` plays the
    scripted game with and without the native functions and compares the two machines
    at the same frame. It covers every call and every path the run takes, not a sample,
    but it is not exact, and what it shows has to be read (below).
@@ -60,25 +62,29 @@ recompiled original. This is the routine.
 
 `tools/native_run_diff.py` compares the game with native functions against a run in
 which each of those functions is replaced by its recompiled original run in one piece
-(`build/rayman3 --atomic-natives`): the same functions, uninterruptible in both, taking
-their time from the caller's slice in both. Since 2026-12-15 the two keep the same
-clock: **with 2,032 functions both runs reach frame 8000 after the same number of
-instructions, and 514 bytes of memory differ** (and at frame 19000 of the second-map
-run, `--input tests/inputs/second_map_random.txt --frame 19000`: the same count, 1,890
-bytes). A stand-in puts back in its caller's frame the return address the plain game
+(`build/rayman3 --atomic-natives`): the same functions, taking no interrupt in their own
+code in both, and taking them at the same places inside what they call. Since
+2026-12-15 the two keep the same clock: **with 2,082 functions both runs reach frame
+8000 after the same number of instructions, and 20 bytes of memory differ** (at frame
+19000 of the second-map run, `--input tests/inputs/second_map_random.txt --frame
+19000`: the same count, 40 bytes; at frame 7000 of `pause_menu_quit.txt`: 34). Before
+round 12 gave every function that calls others its frame, it was 514 and 1,890. A
+stand-in puts back in its caller's frame the return address the plain game
 saves there (run from native code, the original would save the call's end marker). The tool walks the game's threads and says which differing areas are dead
-stack or a waiting thread's saved scratch registers; 20 bytes are neither, in both
-runs, and are the ones listed below. What may differ, and nothing else:
+stack or a waiting thread's saved scratch registers; 6 bytes are neither, in the first
+two runs (80275734, 803B5999, 805CBB20-805CBB23; in the pause-menu run the last area
+runs on to 805CBB43, 25 bytes in all). What may differ, and nothing else:
 
-- the stack below the stack pointer, and frames on other threads' stacks (native code
-  makes no frames);
+- the stack below the stack pointer, and what callees leave there after a native
+  function's own frame is gone (a few bytes now);
 - the end marker of a call that is open at the compared moment (a thread that is asleep
   inside a native function): `g_call` runs the callee with a marker as its return
   address, the stand-in is itself run with one, so each run has the marker where the
   other has a return address. The tool names these words;
 - scratch registers saved with a thread (a byte of a condition register, f1);
 - a byte the game itself copies out of such dead stack: it stores small records with
-  padding it never set (single bytes at 803B5999, 803B61B5 and 803B6215; in the
+  padding it never set (a single byte at 803B5999 now; until round 12 also 803B61B5 and
+  803B6215; in the
   reference they are bytes a callee's frame left behind, the top of a return address
   or of a marker a function keeps in its frame). When a new function brings in such a
   byte, the native can write the word its original leaves in its frame (80190428 writes
@@ -223,33 +229,39 @@ original" and path lengths for such a function include the callee's time.
   original writes into its frame; r1 and the registers are put back on every path
   (`StoreWordBehindViaHelpers_80195C48`). The callees' frames, and what they leave in
   the stack below, then fall where the original's do, and game code does read such
-  words ("Reading the whole-run comparison"). `tools/difftest.py --stack` tests it
-  (since 2026-12-20): for a function whose original has a call in it, nothing below the
+  words ("Reading the whole-run comparison"). The test checks it (since 2026-12-20;
+  `build/rayman3 --difftest-stack`): for a function whose original has a call in it, nothing below the
   stack pointer is left out of the comparison, nor the link-register slot, so a missing
   back chain, a register saved in the wrong slot or holding the wrong value during a
   call, or a callee's frame at another address, all fail ("N bytes the original wrote,
   native did not", with the address). A temporary in the frame whose address goes to a
   callee is written at the original's address in the same way
   (`Vec3TimesMatrix3x3_Safe_800778A8`).
-  Two things `--stack` shows that are not the frame itself. A callee saves its return
+  Two things the stack comparison shows that are not the frame itself. A callee saves its return
   address in this function's frame; `g_call` puts there what the original has, the
-  address after its `bl`, found by searching the original's code. Where the original
-  calls one function from two places on different paths, the search takes the first:
-  say which with `g_call_from(ADDRESS, SITE)`, SITE being the address of the `bl` (a
-  single differing byte at the frame + 7 is this; `ThroughTemporaryIfAliased_80077F68`).
+  address after its `bl`, found by searching the original's code onwards from the last
+  call it had to look up (a callee that saves no return address is not looked up, and
+  does not move the search on). Where the original calls one function from more than
+  one place (two branches, or a second call further on with only such callees between)
+  the search can take the wrong one: say which with `g_call_from(ADDRESS, SITE)`, SITE
+  being the address of the `bl`, or of the `b` for a jump at the end (one or two
+  differing bytes at the frame + 6 or + 7 are this;
+  `ThroughTemporaryIfAliased_80077F68`). When in doubt, name the site of every call of
+  that callee.
   And a callee that saves the whole condition register saves the fields this function's
-  own compares set, which native code does not set: none has been met yet.
-  **The functions written before round 11 do not pass `--stack`**: 498 of rounds 3 to
-  10 that call others, over the nine recorded runs (2026-12-20). Of round 11's 250,
-  written to the rule but never tested on it, four fail, all for the two-places reason
-  (`g_call_from`). The older ones pass the test without `--stack`, and the whole-run
-  comparison at its two usual frames; but the leftovers are real: at frame 7000 of the
-  pause-menu run, a temporary's address that the game writes into a display list as an
-  ambient colour (a mistake of the game's own: it passes the colour's address where the
-  colour is wanted) differs between the two runs, because
-  `Vec3TimesMatrix4x4Point_Safe_80077764` and `Vec3TimesMatrix4x4Point_800777B0` leave
-  the stack below them as it was. Giving the older functions their frames is round 12;
-  `--stack` becomes the default when they have them.
+  own compares set, which native code does not set: none has been met in 2,082
+  functions.
+  **Round 12 gave the functions written before round 11 their frames** (2026-12-20 to
+  22): 498 of rounds 3 to 10 that call others failed the stack comparison, and four of
+  round 11's 250 (written to the rule, never tested on it; all four for the two-places
+  reason). They had passed the test without it, and the whole-run comparison at its two
+  usual frames; but the leftovers were real: at frame 7000 of the pause-menu run, a
+  temporary's address that the game writes into a display list as an ambient colour (a
+  mistake of the game's own: it passes the colour's address where the colour is wanted)
+  differed between the two runs, because `Vec3TimesMatrix4x4Point_Safe_80077764` and
+  `Vec3TimesMatrix4x4Point_800777B0` left the stack below them as it was. Twelve of the
+  twenty bytes the whole-run comparison used to list as known turned out to be the same
+  thing. The stack comparison is the test's default since.
 - **A jump to another function at the end** (`b` instead of `bl`, a tail call) is a call
   whose result is returned as it comes.
 - **An argument on the stack.** A callee may read from its caller's frame (`8002CA7C`
@@ -286,7 +298,24 @@ original" and path lengths for such a function include the callee's time.
   constant, on one line; a target passed through a helper's parameter, a struct field
   or a call that spans two lines is reported as `variable` (and a call inside a helper
   may be listed under the wrong function's name).
-  How often it happens, in the nine recorded runs with nothing native above it yet:
+  **Interrupts are taken inside the calls** (since 2026-12-22). Code under a native
+  function may wait, with interrupts on, for something only an interrupt handler does,
+  without putting its thread to sleep: the game waits so for sound data to reach audio
+  memory (three instructions at 80026F58 that spin until a byte is cleared). With no
+  interrupt taken inside a native function the game stood still there: three of the 51
+  functions brought back in round 12 (80133F20, 80133F78, 80135810, which call into
+  the code that runs the objects' scripts) stopped the first-level run at frame 1935.
+  Now the machine is asked what is due, and interrupts are delivered, each time the
+  clock has passed a multiple of 131,072 instructions (a quarter of a millisecond of
+  the game's time) while a callee runs: at the next function entry, or where a loop
+  that calls nothing next checks. Never in the native function's own code, which takes
+  no time; so a function with a waiting loop of its own cannot be native yet.
+  `tools/native_runs.py` is the check: it plays every recorded run to its end with the
+  native functions, fails a run that does not get there (the runtime stops a call after
+  2,000,000,000 instructions and says which native function made it and where the game
+  was), and lists the native functions with a call longer than a million instructions
+  with no interrupt taken. It is part of every merge.
+  How often a thread leaves, in the nine recorded runs with nothing native above it yet:
   three to eight times a frame the scheduler loads the thread it has just left (it
   slept and was woken with nothing else ready, as the frame loop does waiting for the
   retrace or the graphics processor, or it gave way and nothing else was waiting); the
@@ -319,8 +348,7 @@ For a subagent given a list of functions (`build/batch.txt` in its working copy)
   they name callers, they say whether those are all callers or the ones seen in the
   scripted run.
 - Test all functions of the batch together and often: `python3 tools/difftest.py
-  --build build/rayman3 --stack Name1 Name2 ...` takes a minute or two (`--stack`
-  changes nothing for a function that calls nothing). (In zsh a variable
+  --build build/rayman3 Name1 Name2 ...` takes a minute or two. (In zsh a variable
   holding several names is one argument: write `${=NAMES}`. On macOS, `sed` does not
   take `\|` in a pattern.) With `--every 1` the test takes the first 400 calls after
   `--from-frame`, so a rare path is found with a larger `--every` over a long range,
@@ -377,11 +405,9 @@ Functions that call others come after the ones they call, for now. That order is
 choice, not a need: a native function may call recompiled code, and since 2026-12-20
 its callee may make the thread sleep or switch to another ("A callee that makes the
 thread sleep", above), which is what had kept 968 of those 1,662 candidates out, and
-with the calls through pointers 1,241. What still limits how far up the call tree
-native code should go is that no interrupt is taken while a native function's thread
-runs, however long its callees run (`g_call`); the recompiled game takes them at any
-block. A function high in the tree holds them back from one wait to the next
-(`docs/ROADMAP.md`).
+with the calls through pointers 1,241. Interrupts are taken inside the calls a native
+function makes (since 2026-12-22), so a function high in the call tree no longer holds
+them back; what it cannot have is a waiting loop of its own.
 
 A function no recorded run calls cannot be tested and is not written yet: more recorded
 play is what unlocks it (4,774 functions today).
@@ -426,8 +452,8 @@ second subagent that did not write it (every function, every branch, the `g_char
 every path, the callers of functions declared `VOID`); the main session reads its
 report and anything it flags. Then, with all batches merged, the main session runs
 `tools/difftest.py` on every function with other sampling than the writers used
-(`--every`), runs `tools/native_run_diff.py`, and only then commits and runs
-`--write-progress`. Writers add new files only: two batches editing one file collide,
+(`--every`), runs `tools/native_runs.py` and `tools/native_run_diff.py`, and only then
+commits and runs `--write-progress`. Writers add new files only: two batches editing one file collide,
 and so do two files of one name. Functions that belong together are moved together
 later, in one pass.
 
@@ -456,8 +482,8 @@ the original, `local/venv/bin/python tools/disasm.py ADDRESS`, on every path:
 - for a function that calls others: the frame it builds around its calls, against the
   original's prologue, body and epilogue (size, back chain, return address, each saved
   register's slot, what r14-r31 hold during each call, everything put back on every
-  path). `tools/difftest.py --stack` covers it on the paths the sampled calls took;
-  the others are yours. Where a `g_call` target can switch threads
+  path). The test covers it on the paths the sampled calls took; the others are
+  yours. Where a `g_call` target can switch threads
   (`tools/g_call_check.py FILES` lists them, and changes nothing), also that each
   block's time is charged before the call that ends it;
 - the comments: do they claim what the disassembly does not show?
@@ -505,12 +531,13 @@ What a native function is not held to, as of 2026-12-15 (each was raised by a re
   (`src/runtime/guest.c`). The differential test cannot compare such a call (it runs
   once), so these paths rest on reading.
 - **Interrupts inside loops.** The recompiled code can be interrupted in the middle of a
-  loop, and after a call; a native function runs to its end, callees included, with no
-  interrupt taken. Only while its thread is asleep or switched away inside a callee are
-  they taken as usual. A function high in the call tree so holds interrupts back from
-  one wait to the next (the frame function: from retrace to retrace), in the native run
-  and in the run of stand-ins alike. Taking them at the calls a native function makes is
-  the next step (`docs/ROADMAP.md`).
+  loop, and after a call. A native function's own code takes no interrupt (it takes no
+  time: its whole block is charged at once), and its callees take them only at function
+  entries and loop checks, when the clock has passed a multiple of 131,072 instructions
+  (since 2026-12-22; before, not at all). So an interrupt can come up to a quarter of a
+  millisecond late inside a native function's call, in the run with native functions
+  and in the run of stand-ins alike. A loop in a native function's OWN code that waits
+  for an interrupt would never end.
 - **Registers a function may clobber** are left as they were, where the original leaves
   scratch values (callers of every `VOID` function were checked for reading r3). That
   goes for r0, r4-r12, f0-f13, the condition register's volatile fields and the carry

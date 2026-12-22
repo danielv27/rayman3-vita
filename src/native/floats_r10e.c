@@ -11,7 +11,9 @@
 // registers the original sets and the others as they stand. A float register the
 // original loads (lfs) gets the single in both halves (g_set_fpr_single), at the point
 // where the original loads it; no float register is set after the last call except f0
-// in 8007FD54.
+// in 8007FD54. Each builds the original's stack frame around its calls (back chain,
+// return address, saved registers in their slots and holding during each call what the
+// original has in them).
 #include <string.h>
 
 #include "guest/guest.h"
@@ -34,6 +36,19 @@ enum {
     GET_FIELD24_8007D8E8 = 0x8007D8E8,
     CALLEE_80096A54 = 0x80096A54,  // not native yet
 };
+
+// stwu r1, -size(r1) and the return address at sp + 4; returns the caller's r1.
+static uint32_t enter_frame(uint32_t size) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - size);
+    return sp;
+}
+
+// stw rN to its slot / lwz rN from it, as the epilogue does.
+static void save_reg(int n, uint32_t slot) { g_write32(slot, g_gpr(n)); }
+static void load_reg(int n, uint32_t slot) { g_set_gpr(n, g_read32(slot)); }
 
 // lfs: a single widened to double exactly; a NaN keeps its payload (a signalling one
 // stays signalling). As load_single in small_fields_r8f.c.
@@ -70,12 +85,18 @@ static void load_f1_to_f4(uint32_t q) {
 // Vec4_SetZeroW1 (rec + 0x34); the word at rec = 8; Vec4_Set (rec + 0x44, f1..f4 = q[0..3]
 // read again). So rec holds a kind (8) and a scaled rotation; what the kinds are is not
 // known. Callers: 8005DFBC, 8005E180, 8005E41C (in 8005DD88). Time: 11, 6, 4, 4, 4, 8,
-// 2 and 8 before the eight calls, 8 at the end.
+// 2 and 8 before the eight calls, 8 at the end. Frame: 0xB0 bytes, r31 at + 0xAC (rec +
+// 4 during the calls), r30 at + 0xA8 (q), r29 at + 0xA4 (rec), the temporaries above.
 void RecordFromScaleAndRotation_8007880C(void) {
     uint32_t rec = G_ARG(0), q = G_ARG(2);
-    uint32_t sp = g_gpr(1), frame = sp - 0xB0;
+    uint32_t sp = enter_frame(0xB0), frame = sp - 0xB0;
+    save_reg(31, frame + 0xAC);
+    save_reg(30, frame + 0xA8);
+    save_reg(29, frame + 0xA4);
+    g_set_gpr(31, rec + 4);
+    g_set_gpr(30, q);
+    g_set_gpr(29, rec);
     g_charge(11);
-    g_set_gpr(1, frame);  // the callees' frames go below the temporaries
     g_set_gpr(3, frame + 8);
     g_call(VEC4_FROM_VEC3_W1_800782CC);
     g_charge(6);
@@ -107,6 +128,9 @@ void RecordFromScaleAndRotation_8007880C(void) {
     g_write32(rec, 8);
     load_f1_to_f4(q);
     g_call(VEC4_SET_80077B80);
+    load_reg(31, frame + 0xAC);
+    load_reg(30, frame + 0xA8);
+    load_reg(29, frame + 0xA4);
     g_set_gpr(1, sp);
     g_charge(8);
 }
@@ -116,9 +140,15 @@ void RecordFromScaleAndRotation_8007880C(void) {
 // Callee8007B248 (rec + 4, f1..f4 = the four singles at q). So kind 5 is a record with a
 // rotation from four floats and a unit vector at + 0x44 (a guess, as for 8007880C).
 // Callers: 8005DDC4, 8005DDE8, 8005DE10 (in 8005DD88). Time: 12 before the first call,
-// 6 before the second, 7.
+// 6 before the second, 7. Frame: 0x10 bytes, r31 at + 0xC (q during the calls), r30 at
+// + 8 (rec).
 void RecordKind5FromRotation_800788E4(void) {
     uint32_t rec = G_ARG(0), q = G_ARG(1);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    save_reg(30, frame + 8);
+    g_set_gpr(31, q);
+    g_set_gpr(30, rec);
     g_charge(12);
     g_set_fpr_single(1, load_single(ONE_805DA78C));
     g_write32(rec, 5);
@@ -128,6 +158,9 @@ void RecordKind5FromRotation_800788E4(void) {
     load_f1_to_f4(q);
     g_set_gpr(3, rec + 4);
     g_call(CALLEE_8007B248);
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
     g_charge(7);
 }
 
@@ -143,9 +176,19 @@ void RecordKind5FromRotation_800788E4(void) {
 // (in 80032688), 801126F0 (in 80111FBC), 80125CD0 (in 80125BF0), 801276FC (in
 // 8012764C), 8012E538, 8012E5F0 (in 8012E300). Time: 20; for bit 0x80 2 and 2 before
 // the calls and 1; else 3, 4, 3 and 3 before the four calls, 3, and for bit 4 3 and 3
-// before two more; then 2 before the last call, 10, 3 for bit 2, 16.
+// before two more; then 2 before the last call, 10, 3 for bit 2, 16. Frame: 0x20
+// bytes, r27-r31 at + 0xC (stmw): during the calls r27 = obj, r28 = a, r29 = b, and on
+// the path without bit 0x80 r30 = obj + 0xCC and r31 = t from the second call on (the
+// caller's r30 and r31 otherwise). Calls of a function the original calls from several
+// places name their bl (g_call_from).
 void SetTransformsAndClearSpeeds_8007FD54(void) {
     uint32_t obj = G_ARG(0), a = G_ARG(1), b = G_ARG(2);
+    uint32_t sp = enter_frame(0x20), frame = sp - 0x20;
+    for (int n = 27; n <= 31; n++)
+        save_reg(n, frame + 0xC + 4 * (uint32_t)(n - 27));
+    g_set_gpr(27, obj);
+    g_set_gpr(28, a);
+    g_set_gpr(29, b);
     g_charge(20);
     if ((g_read32(obj + 0xC) & 0x80) != 0) {
         g_charge(2);
@@ -158,16 +201,18 @@ void SetTransformsAndClearSpeeds_8007FD54(void) {
     } else {
         g_charge(3);
         g_set_gpr(3, a);
-        g_call(GET_FIELD24_8007D8E8);
+        g_set_gpr(30, obj + 0xCC);
+        g_call_from(GET_FIELD24_8007D8E8, 0x8007FD98);
         g_charge(4);
         uint32_t t = g_gpr(3);
+        g_set_gpr(31, t);
         g_set_gpr(3, obj + 0xCC);
         g_set_gpr(4, b);
-        g_call(SET_STATE2_AND_VEC4_8007D8B0);
+        g_call_from(SET_STATE2_AND_VEC4_8007D8B0, 0x8007FDA8);
         g_charge(3);
         g_set_gpr(4, b);
         g_set_gpr(3, obj + 0x78);
-        g_call(SET_STATE2_AND_VEC4_8007D8B0);
+        g_call_from(SET_STATE2_AND_VEC4_8007D8B0, 0x8007FDB4);
         g_charge(3);
         g_set_gpr(3, t);
         g_set_gpr(4, obj + 0xCC);
@@ -177,16 +222,19 @@ void SetTransformsAndClearSpeeds_8007FD54(void) {
             g_charge(3);
             g_set_gpr(4, b);
             g_set_gpr(3, obj + 0x280);
-            g_call(SET_STATE2_AND_VEC4_8007D8B0);
+            g_call_from(SET_STATE2_AND_VEC4_8007D8B0, 0x8007FDD8);
             g_charge(3);
             g_set_gpr(4, b);
             g_set_gpr(3, obj + 0x2D4);
-            g_call(SET_STATE2_AND_VEC4_8007D8B0);
+            g_call_from(SET_STATE2_AND_VEC4_8007D8B0, 0x8007FDE4);
         }
     }
     g_charge(2);
     g_set_gpr(3, a);
     g_call(CALLEE_80096A54);
+    for (int n = 27; n <= 31; n++)
+        load_reg(n, frame + 0xC + 4 * (uint32_t)(n - 27));
+    g_set_gpr(1, sp);
     g_charge(10);
     g_set_fpr_single(0, load_single(ZERO_805DA81C));
     uint32_t zero = g_read32(ZERO_805DA81C);

@@ -5,11 +5,11 @@
 //
 // Time (docs/NATIVE.md, "A function that calls other functions"): each function's own
 // blocks only, as the generated code charges them; the block with a call is charged before
-// it, and the callee passes its own time. Stack frames and the saves of r29-r31 are not
-// reproduced (no temporary's address goes to a callee), with one exception: around a
-// call of OSSignalSemaphore, r1 is set to the original's 0x10-byte frame (the caller's r1
-// - 0x10) and put back after it. The call can switch threads, and the switch saves r1 in
-// the thread's record (803D0DB8 + 4 in the recorded runs), so it must be the original's.
+// it, and the callee passes its own time. A function that calls another builds the
+// original's stack frame (0x10 bytes: back chain and return address; written on every
+// path, as the prologue runs on every path), r1 lowered to it during the call. A call of
+// OSSignalSemaphore can switch threads, and the switch saves r1 in the thread's record
+// (803D0DB8 + 4 in the recorded runs), so it must be the original's.
 // Callers named are every direct `bl` site (tools/blocks.py --callers).
 #include "guest/guest.h"
 #include "native.h"
@@ -28,11 +28,22 @@ enum {
     SEMAPHORE_803D140C = 0x803D140C,
 };
 
+// stwu r1, -0x10(r1) and the return address at sp + 4; returns the caller's r1.
+static uint32_t enter_frame16(void) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
+    return sp;
+}
+
 // 8000F9F4 () -> BigStructByte0_Is2_800358EC () as it comes. Caller: 8000FA9C (in the
-// main loop at 8000FA58). Time: 4 before the call, 5 after.
+// main loop at 8000FA58). Time: 4 before the call, 5 after. Frame: 0x10 bytes.
 void BigStructByte0Is2Wrapper_8000F9F4(void) {
+    uint32_t sp = enter_frame16();
     g_charge(4);
     g_call(BIG_STRUCT_BYTE0_IS2_800358EC);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
@@ -118,10 +129,11 @@ void PoolTakeSlot_80010A48(void) {
 // frame for the call (above). r3 is left at p, or as the call leaves it. A count of
 // holders with a semaphore to wake the next is a guess from the shape. Callers: 80010D64,
 // 8006DEC8, 8008B680, 8008B698, 8008B6E8, 8008B878, 8008B8BC, 8008B930, 8008BA4C,
-// 8008BBC4. Time: 8; then 4 before the call; 5.
-// NOT LISTED in natives.def: a function it calls can switch threads (800C43FC; tools/g_call_check.py), which g_call does not allow.
+// 8008BBC4. Time: 8; then 4 before the call; 5. Frame: 0x10 bytes, on both paths.
+// OSSignalSemaphore can switch threads (tools/g_call_check.py).
 void CountDownSignal_80010BC0(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = enter_frame16();
     g_charge(8);
     uint32_t count = g_read32(p + 8);
     g_set_gpr(4, count);
@@ -130,41 +142,43 @@ void CountDownSignal_80010BC0(void) {
         g_charge(4);
         g_write32(p + 4, 0);
         g_set_gpr(3, g_read32(p));
-        uint32_t sp = g_gpr(1);
-        g_set_gpr(1, sp - 0x10);
         g_call(OS_SIGNAL_SEMAPHORE_800C43FC);
-        g_set_gpr(1, sp);
     }
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
 // 80010C98 () -> 1 when OSGetCurrentThread () is the thread at 803D10D0, else 0.
-// Callers: 800713A8, 80196930. Time: 4 before the call, 10 after.
+// Callers: 800713A8, 80196930. Time: 4 before the call, 10 after. Frame: 0x10 bytes.
 void IsThread803D10D0_80010C98(void) {
+    uint32_t sp = enter_frame16();
     g_charge(4);
     g_call(OS_GET_CURRENT_THREAD_800C464C);
+    g_set_gpr(1, sp);
     g_charge(10);
     G_RETURN(g_gpr(3) == THREAD_803D10D0 ? 1 : 0);
 }
 
 // 80010CCC () -> 1 when OSGetCurrentThread () is the thread at 803D0DB8, else 0.
 // Callers: 8006D75C, 8006D7A0, 8006D7EC, 8006D834, 8006DC1C, 8006DC60, 8006DDBC,
-// 801968B0. Time: 4 before the call, 10 after.
+// 801968B0. Time: 4 before the call, 10 after. Frame: 0x10 bytes.
 void IsThread803D0DB8_80010CCC(void) {
+    uint32_t sp = enter_frame16();
     g_charge(4);
     g_call(OS_GET_CURRENT_THREAD_800C464C);
+    g_set_gpr(1, sp);
     g_charge(10);
     G_RETURN(g_gpr(3) == THREAD_803D0DB8 ? 1 : 0);
 }
 
 // 80010E80 () -> OSSignalSemaphore (803D140C) as it comes, r1 being the original's frame
 // for the call (above). Callers: 80035D58 and 80035E34, both in the frame function
-// 80035BD4. Time: 6 before the call, 5 after.
+// 80035BD4. Time: 6 before the call, 5 after. Frame: 0x10 bytes. OSSignalSemaphore can
+// switch threads (tools/g_call_check.py).
 void SignalSemaphore803D140C_80010E80(void) {
+    uint32_t sp = enter_frame16();
     g_charge(6);
     g_set_gpr(3, SEMAPHORE_803D140C);
-    uint32_t sp = g_gpr(1);
-    g_set_gpr(1, sp - 0x10);
     g_call(OS_SIGNAL_SEMAPHORE_800C43FC);
     g_set_gpr(1, sp);
     g_charge(5);

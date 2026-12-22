@@ -7,8 +7,8 @@
 // rests on the code; what the lists hold is not known.
 //
 // Time: each block as the generated code charges it; for 80091F94, its own blocks only
-// (the callee passes its own time). Its stack frame (r30, r31 and the link register) is
-// not reproduced: no temporary in it goes to a callee.
+// (the callee passes its own time). It builds the original's stack frame (since round
+// 12; docs/NATIVE.md, "The stack frame"): see its comment.
 #include "guest/guest.h"
 #include "native.h"
 
@@ -18,6 +18,36 @@ enum {
     COUNT_805D9014 = 0x805D9014,      // .sbss (r13 - 0x5F6C): the number of records in it
     COUNTER_805D904C = 0x805D904C,    // .sbss (r13 - 0x5F34): counts records of one kind
 };
+
+// The original's stack frame (docs/NATIVE.md, "The stack frame"), as open_frame and
+// close_frame in calls_r11k.c.
+typedef struct {
+    uint32_t sp;        // the caller's r1
+    uint32_t frame;     // sp - size
+    int first;          // first saved register (r14-r31), 32 when none
+    uint32_t saved[18]; // their values on entry
+} Frame;
+
+// stwu r1, -size(r1); the return address at sp + 4; registers first..31 saved at
+// frame + at, upwards; r1 = the frame.
+static void open_frame(Frame *f, uint32_t size, int first, uint32_t at) {
+    f->sp = g_gpr(1);
+    f->frame = f->sp - size;
+    f->first = first;
+    g_write32(f->frame, f->sp);
+    g_write32(f->sp + 4, g_lr());
+    for (int r = first; r < 32; r++) {
+        f->saved[r - first] = g_gpr(r);
+        g_write32(f->frame + at + 4 * (uint32_t)(r - first), f->saved[r - first]);
+    }
+    g_set_gpr(1, f->frame);
+}
+
+// The saved registers and r1 back as they came.
+static void close_frame(const Frame *f) {
+    for (int r = f->first; r < 32; r++) g_set_gpr(r, f->saved[r - f->first]);
+    g_set_gpr(1, f->sp);
+}
 
 // The unlink both functions below start with: n's neighbours are joined, its owner's
 // count goes down by one and the owner's head or tail moves off n, then n's next, prev
@@ -77,42 +107,49 @@ void ListNode_Unlink_80091F10(void) {
 // Time: 10 + unlink_node's - 3 before the first call (the clearing block here is 7
 // instructions long), then 4, 3, 3, 2 and 2 (either branch), 2, 3 between the calls,
 // and 10 after the last.
+// Frame 0x10: r31 saved at +0xC and r30 at +8, r31 = n and r30 = list during the calls;
+// each call of GetWord4 names its site (the fourth is 80092068 or 80092078).
 void ListNode_MoveToTail_80091F94(void) {
     uint32_t list = G_ARG(0), n = G_ARG(1);
+    Frame f;
+    open_frame(&f, 0x10, 30, 8);
+    g_set_gpr(31, n);
+    g_set_gpr(30, list);
     uint32_t time = unlink_node(n);  // includes 3 for the first block, which is 10 here
     g_write32(n + 4, 0);
     g_charge(time + 7 + 7);
     g_set_gpr(3, list);
-    g_call(GET_WORD4_8006C4CC);
+    g_call_from(GET_WORD4_8006C4CC, 0x80092038);
     g_charge(4);
     g_write32(n + 8, g_read32(g_gpr(3) + 4));
     g_set_gpr(3, list);
-    g_call(GET_WORD4_8006C4CC);
+    g_call_from(GET_WORD4_8006C4CC, 0x80092048);
     g_charge(3);
     g_write32(n + 0xC, g_gpr(3));
     g_set_gpr(3, list);
-    g_call(GET_WORD4_8006C4CC);
+    g_call_from(GET_WORD4_8006C4CC, 0x80092054);
     g_charge(3);
     if (g_read32(g_gpr(3) + 0) == 0) {
         g_charge(2);
         g_set_gpr(3, list);
-        g_call(GET_WORD4_8006C4CC);
+        g_call_from(GET_WORD4_8006C4CC, 0x80092068);
         g_charge(2);
         g_write32(g_gpr(3) + 0, n);
     } else {
         g_charge(2);
         g_set_gpr(3, list);
-        g_call(GET_WORD4_8006C4CC);
+        g_call_from(GET_WORD4_8006C4CC, 0x80092078);
         g_charge(2);
         g_write32(g_read32(g_gpr(3) + 4) + 4, n);
     }
     g_charge(2);
     g_set_gpr(3, list);
-    g_call(GET_WORD4_8006C4CC);
+    g_call_from(GET_WORD4_8006C4CC, 0x80092088);
     g_charge(3);
     g_write32(g_gpr(3) + 4, n);
     g_set_gpr(3, list);
-    g_call(GET_WORD4_8006C4CC);
+    g_call_from(GET_WORD4_8006C4CC, 0x80092094);
+    close_frame(&f);
     g_charge(10);
     uint32_t owner = g_gpr(3);
     g_write32(owner + 8, g_read32(owner + 8) + 1);

@@ -96,9 +96,9 @@ void Float20IfWord8Bit80_80088BCC(void) {
 // + 0x1B0, + 0x1B4. Reads and writes in the original's order: temp + 0, obj + 0x6C,
 // temp + 4, temp + 8, temp + 0 written, obj + 0x70, temp + 0 read back, temp + 4
 // written, obj + 0x74, temp + 8 written, obj + 0x1AC written, temp + 4 read, obj + 0x1B0
-// written, temp + 8 read, obj + 0x1B4 written. The stack pointer is lowered by the frame
-// for the call, as in the original, and the temporary is at its address (below the
-// caller's stack pointer, so dead after the return).
+// written, temp + 8 read, obj + 0x1B4 written. The original's frame is built (the back
+// chain, the return address, r31 saved at +0x1C and = obj during the call; since round
+// 12), r1 is at it for the call, and the temporary is at its address.
 // So the callee's scaled vector plus a vector at obj + 0x6C (a position, by the look of
 // it: a guess) is kept at obj + 0x1AC.
 // r3 is not set after the call: it is what the callee leaves (its first argument, the
@@ -111,7 +111,12 @@ void Float20IfWord8Bit80_80088BCC(void) {
 void Object_Vec1ACFromScaledVec_8008AD78(void) {
     uint32_t obj = G_ARG(0);
     uint32_t sp = g_gpr(1), frame = sp - 0x20, temp = frame + 8;
+    uint32_t saved31 = g_gpr(31);
     g_charge(15);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0x1C, saved31);
+    g_set_gpr(31, obj);
     double one = load_single(ONE_805DA8DC);
     double scale = load_single(obj + 0x158);
     g_set_fpr_single(2, one);
@@ -121,6 +126,7 @@ void Object_Vec1ACFromScaledVec_8008AD78(void) {
     g_set_gpr(5, one == scale ? 0 : 1);
     g_set_gpr(1, frame);  // this function's frame: the callee's goes below it
     g_call(OBJECT_SCALED_VEC_17C_8008AD10);
+    g_set_gpr(31, saved31);
     g_set_gpr(1, sp);
     g_charge(24);
     double tx = load_single(temp);
@@ -159,9 +165,14 @@ void Object_Vec1ACFromScaledVec_8008AD78(void) {
 // 30, 32 for the five bits of w; then 37, 41, 43 for the three bits tested when v has
 // bit 2. Past those, with c = 28 (v without bit 2) or 36 (with): c + 8 when v has no
 // bit 4; else c + 3 before the call and 8 after it for a low byte 0, 9 otherwise.
+// Frame 0x10 bytes, no saved register: the back chain and the return address are written
+// on every path (the original's prologue), r1 is lowered for the call only.
 void FlagsAndVecClear_8008AE44(void) {
     uint32_t obj = G_ARG(0);
+    uint32_t sp = g_gpr(1);
     g_charge(7);
+    g_write32(sp - 0x10, sp);  // the original's 0x10-byte frame, on every path
+    g_write32(sp + 4, g_lr());
     double zero = load_single(ZERO_805DA8D8);
     g_set_fpr_single(1, zero);
     double f = load_single(obj + 0x3C);
@@ -258,7 +269,9 @@ void FlagsAndVecClear_8008AE44(void) {
     g_set_gpr(4, w);
     g_set_gpr(5, w29);
     g_set_gpr(6, v);
+    g_set_gpr(1, sp - 0x10);
     g_call(WORD_27C_NOT_ZERO_800803EC);
+    g_set_gpr(1, sp);
     g_charge(2);
     if ((g_gpr(3) & 0xFF) != 0) {
         g_charge(2 + 5);
@@ -276,8 +289,10 @@ void FlagsAndVecClear_8008AE44(void) {
 // SetState2AndVec4_8007D8B0 (obj + 0x78, b), which makes the first transform's
 // translation b, and Transform_AddTranslation_80076780 (obj + 0xCC, temp), which moves
 // the second by d. Reads in the original's order: a + 0 before b + 0, then b before a
-// for + 4 and + 8. The stack pointer is lowered by the frame for the three calls, as in
-// the original, so the temporary is at its address and no callee's frame lands on it.
+// for + 4 and + 8. The original's frame is built (since round 12): the back chain, the
+// return address, r31 saved at +0x2C, r30 at +0x28, r29 at +0x24; during the calls
+// r30 = obj + 0x78, r29 = obj + 0xCC, r31 as it came for the first and a from the
+// second on; r1 is at the frame for the calls, and the temporary is at its address.
 // Float registers: f0 = d.z and f1 = b + 8 as read (both halves) are set before the
 // first of the last two calls, as the original has them; afterwards they are as the
 // callees leave them. r3 is left as the last callee leaves it; both callers (8007E870 in
@@ -287,11 +302,20 @@ void FlagsAndVecClear_8008AE44(void) {
 void Transforms78CC_MoveSecondByGap_8008B1B4(void) {
     uint32_t obj = G_ARG(0);
     uint32_t sp = g_gpr(1), frame = sp - 0x30, temp = frame + 8;
+    uint32_t saved31 = g_gpr(31), saved30 = g_gpr(30), saved29 = g_gpr(29);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0x2C, saved31);
+    g_write32(frame + 0x28, saved30);
+    g_set_gpr(30, obj + 0x78);
+    g_write32(frame + 0x24, saved29);
+    g_set_gpr(29, obj + 0xCC);
     g_set_gpr(1, frame);  // this function's frame: the callees' go below it
     g_charge(10);
     g_set_gpr(3, obj + 0x78);
     g_call(FIELD_ADDRESS_34_8002CB28);
     uint32_t a = g_gpr(3);
+    g_set_gpr(31, a);
     g_charge(3);
     g_set_gpr(3, obj + 0xCC);
     g_call(FIELD_ADDRESS_34_8002CB28);
@@ -313,6 +337,9 @@ void Transforms78CC_MoveSecondByGap_8008B1B4(void) {
     g_set_gpr(3, obj + 0xCC);
     g_set_gpr(4, temp);
     g_call(TRANSFORM_ADD_TRANSLATION_80076780);
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(29, saved29);
     g_set_gpr(1, sp);
     g_charge(8);
 }

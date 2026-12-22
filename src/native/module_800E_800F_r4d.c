@@ -49,12 +49,18 @@ void Vec4FromVec3W1_800EB988(void) {
 // 800F46C4 (p) -> Field27CIfFlag4 (800FFB78) of the word at +0x68 of the object whose
 // address is the word at p + 0xC; the callee's result is returned as it comes. What the
 // two objects are is not known. Caller: 800F472C (the only direct one). Time: 6 before
-// the call, 5 after.
+// the call, 5 after. Frame 0x10: the back chain at sp - 0x10 and the return address at
+// sp + 4.
 void Field27CIfFlag4Of0C68_800F46C4(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1);
     g_charge(6);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
     g_set_gpr(3, g_read32(g_read32(p + 0xC) + 0x68));
+    g_set_gpr(1, sp - 0x10);
     g_call(FIELD27C_IF_FLAG4);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 

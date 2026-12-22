@@ -10,10 +10,12 @@
 //
 // Time (docs/NATIVE.md, "A function that calls other functions"): each function's own
 // blocks only, as the generated code charges them; the block with a call is charged
-// before it, and the callee passes its own time. Stack frames and saved registers are
-// not reproduced, except where a temporary in the frame goes to a callee: then r1 is
-// lowered by the original's frame size for the whole function, the temporary is at the
-// original's address, and r1 is put back on every path. Each callee gets the argument
+// before it, and the callee passes its own time. Each function builds the original's
+// stack frame (since round 12): the back chain, the return address at the caller's
+// sp + 4, the registers the original saves in their slots, r1 at the frame and the
+// saved registers holding what the original has in them during each call, all put back
+// before the return (open_frame/close_frame); a temporary whose address goes to a
+// callee is at the original's address in that frame. Each callee gets the argument
 // registers the original sets and the others as they stand.
 #include <string.h>
 
@@ -77,6 +79,32 @@ static double widen_single(uint32_t bits) {
 
 static double load_single(uint32_t addr) { return widen_single(g_read32(addr)); }
 
+// The original's stack frame: stwu r1, -size (the back chain at sp - size), the return
+// address at sp + 4, and rFIRST..r31 stored from frame + at up (first 32: none saved).
+typedef struct {
+    uint32_t sp, frame, at;
+    int first;
+} Frame;
+
+static void open_frame(Frame *f, uint32_t size, int first, uint32_t at) {
+    f->sp = g_gpr(1);
+    f->frame = f->sp - size;
+    f->at = at;
+    f->first = first;
+    g_write32(f->frame, f->sp);
+    g_write32(f->sp + 4, g_lr());
+    for (int r = first; r < 32; r++)
+        g_write32(f->frame + at + 4 * (uint32_t)(r - first), g_gpr(r));
+    g_set_gpr(1, f->frame);
+}
+
+// The epilogue: the saved registers loaded back from their slots, r1 put back.
+static void close_frame(const Frame *f) {
+    for (int r = f->first; r < 32; r++)
+        g_set_gpr(r, g_read32(f->frame + f->at + 4 * (uint32_t)(r - f->first)));
+    g_set_gpr(1, f->sp);
+}
+
 // slw: the low six bits of the amount count; 32 and up give 0.
 static uint32_t slw(uint32_t value, uint32_t amount) {
     amount &= 0x3F;
@@ -87,10 +115,13 @@ static uint32_t slw(uint32_t value, uint32_t amount) {
 // 805D7791 is not 0, next = EntryAfterSubtreeCached_80116DF8 (next - 0xC) (r3 and r4
 // both that entry). Then the word at out = 0 and the word at out + 0xC = 0x14. Time: 8;
 // 11 when the id is not 0xF; else 3, and 11 when the byte is 0; else 3 before the call,
-// 1 and 11 after it.
+// 1 and 11 after it. Frame: 0x10 bytes, r31 at +0xC holding out (on every path).
 void Handler_SkipWhenFlag_80116F0C(void) {
     uint32_t next = G_ARG(1), out = G_ARG(2);
+    Frame f;
     g_charge(8);
+    open_frame(&f, 0x10, 31, 0xC);
+    g_set_gpr(31, out);
     if ((int32_t)g_read32(next - 0xC) == 0xF) {
         g_charge(3);
         if ((int8_t)g_read8(FLAG_805D7791) != 0) {
@@ -106,15 +137,23 @@ void Handler_SkipWhenFlag_80116F0C(void) {
     g_write32(out, 0);
     g_write32(out + 0xC, 0x14);
     G_RETURN(next);
+    close_frame(&f);
 }
 
 // The shape of 8011BCFC and 8011BD60: (a, b, p, d) -> callee (a, b, v, d), v being
 // ReadWord0_800FF5F8 (the word at GetWord4_8006C4CC (p) + 0xC). GetWord4 gets r3 = p and
 // the other registers as they came. Time: 11 before the first call, 2 before the second,
-// 5 before the third, 8 after it.
+// 5 before the third, 8 after it. Frame: 0x20 bytes, r29-r31 at +0x14, +0x18, +0x1C
+// holding a, b and d during the calls. The third callee calls through a pointer
+// (tools/g_call_check.py).
 static void call_with_word_of_p(uint32_t callee) {
     uint32_t a = G_ARG(0), b = G_ARG(1), p = G_ARG(2), d = G_ARG(3);
+    Frame f;
     g_charge(11);
+    open_frame(&f, 0x20, 29, 0x14);
+    g_set_gpr(31, d);
+    g_set_gpr(30, b);
+    g_set_gpr(29, a);
     g_set_gpr(3, p);
     g_call(GET_WORD4_8006C4CC);
     g_charge(2);
@@ -126,17 +165,16 @@ static void call_with_word_of_p(uint32_t callee) {
     g_set_gpr(4, b);
     g_set_gpr(6, d);
     g_call(callee);
+    close_frame(&f);
     g_charge(8);
 }
 
 // 8011BCFC (a, b, p, d) -> Lookup_80134E78 (a, b, v, d) as it comes, v as above.
 // Callers: 8011BE38, 8011BEAC, 8011BFE8.
-// NOT LISTED in natives.def: a function it calls calls through a pointer, so a thread switch cannot be ruled out (80134E78; tools/g_call_check.py), which g_call does not allow.
 void LookupWithWordOfP_8011BCFC(void) { call_with_word_of_p(LOOKUP_80134E78); }
 
 // 8011BD60 (a, b, p, d) -> 80135358 (a, b, v, d) as it comes, v as above. Callers:
 // 8011C040, 8011C368.
-// NOT LISTED in natives.def: a function it calls calls through a pointer, so a thread switch cannot be ruled out (80135358; tools/g_call_check.py), which g_call does not allow.
 void Call80135358WithWordOfP_8011BD60(void) { call_with_word_of_p(CALL_80135358); }
 
 // 8011BF1C (context, next, out) -> DispatchByKind_80136234 (context, next, out), with the
@@ -148,14 +186,20 @@ void Call80135358WithWordOfP_8011BD60(void) { call_with_word_of_p(CALL_80135358)
 // for ids 0xF and 0x10, unchanged otherwise. Time: 8 before the call, 4 after; 1 and 7
 // when the kind is not 0x15; else 2, then id 0xF: 5 and 7; below 0xF: 1 and 2, then
 // for 0xE 3 and 7, else 1, 1 and 7; above: 1 and 2, then for 0x10 1, 5 and 7, else 1
-// and 7.
-// NOT LISTED in natives.def: a function it calls calls through a pointer, so a thread switch cannot be ruled out (80136234; tools/g_call_check.py), which g_call does not allow.
+// and 7. r3 is left as the dispatch leaves it. Frame: 0x10 bytes, r31 at +0xC holding
+// the id and r30 at +8 holding out during the call. The dispatch calls through a
+// pointer (tools/g_call_check.py).
 void Handler_VectorPart_8011BF1C(void) {
     uint32_t next = G_ARG(1), out = G_ARG(2);
+    Frame f;
     g_charge(8);
+    open_frame(&f, 0x10, 30, 8);
+    g_set_gpr(30, out);
     int32_t id = (int32_t)g_read32(next - 0xC);
+    g_set_gpr(31, (uint32_t)id);
     g_call(DISPATCH_BY_KIND_80136234);
     g_charge(4);
+    close_frame(&f);
     if ((int32_t)g_read32(out + 0xC) != 0x15) {
         g_charge(1 + 7);
         return;
@@ -198,13 +242,17 @@ void Handler_VectorPart_8011BF1C(void) {
 // word at 805062C0 + 4 i = the dispatch's result, which is returned. Three parallel
 // stacks indexed by 805D927C, of entries, values and next pointers (a guess: a loop or
 // block construct of the interpreter). Time: 12 before the dispatch, 9 after; for t = 0
-// 2 before the second call, 1 and 6 after; else 5 and 6.
+// 2 before the second call, 1 and 6 after; else 5 and 6. Frame: 0x20 bytes, r31 at
+// +0x1C holding the entry during the calls, t at +8. The dispatch calls through a
+// pointer (tools/g_call_check.py).
 void Handler_PushBlock_80120760(void) {
     uint32_t next = G_ARG(1);
-    uint32_t sp = g_gpr(1), frame = sp - 0x20, t = frame + 8;
+    Frame f;
     uint32_t entry = next - 0xC;
     g_charge(12);
-    g_set_gpr(1, frame);
+    open_frame(&f, 0x20, 31, 0x1C);
+    uint32_t t = f.frame + 8;
+    g_set_gpr(31, entry);
     uint32_t i = g_read32(INDEX_805D927C);
     g_write32(STACK_80506130 + (i << 2), entry);
     g_set_gpr(5, t);
@@ -228,7 +276,7 @@ void Handler_PushBlock_80120760(void) {
         g_write32(INDEX_805D927C, i + 1);
         g_write32(STACK_805062C0 + (i << 2), result);
     }
-    g_set_gpr(1, sp);
+    close_frame(&f);
 }
 
 // 80129884 (context, next) -> r3: three arguments a, s, on are taken in turn with
@@ -243,23 +291,31 @@ void Handler_PushBlock_80120760(void) {
 // 0x156: 4, then for each record 2 for the test, 2 before GetField30, 3 after it and 1
 // more for on not 0, 2 before SetField30 and 1 after it; 2 for the last test; then (and
 // for 0x155 after 1 and 2) 2 before GetField30, 5 after it and 1 more for on not 0, 2
-// before SetField30 and 17 after it.
+// before SetField30 and 17 after it. Frame: 0x30 bytes, r26-r31 at +0x18 up (stmw),
+// t at +8; during the calls r26 holds context and then on, r27 s, r28 the id and then
+// the record of the list, r29 a, r30 the result, r31 the mask in the list's loop, as
+// the original has them. The dispatch calls through a pointer (tools/g_call_check.py).
 void Handler_SetBitOfList30_80129884(void) {
     uint32_t context = G_ARG(0), next = G_ARG(1);
-    uint32_t sp = g_gpr(1), frame = sp - 0x30, t = frame + 8;
+    Frame f;
     g_charge(18);
-    g_set_gpr(1, frame);
+    open_frame(&f, 0x30, 26, 0x18);
+    uint32_t t = f.frame + 8;
+    g_set_gpr(26, context);
     int32_t id = (int32_t)g_read32(next - 0xC);
+    g_set_gpr(28, (uint32_t)id);
     g_set_gpr(5, t);
     g_call(DISPATCH_BY_KIND_80136234);
     g_charge(5);
     uint32_t a = g_read32(t);
+    g_set_gpr(29, a);
     g_set_gpr(4, g_gpr(3));
     g_set_gpr(3, context);
     g_set_gpr(5, t);
     g_call(DISPATCH_BY_KIND_80136234);
     g_charge(5);
     uint32_t s = g_read32(t);
+    g_set_gpr(27, s);
     g_set_gpr(4, g_gpr(3));
     g_set_gpr(3, context);
     g_set_gpr(5, t);
@@ -267,18 +323,22 @@ void Handler_SetBitOfList30_80129884(void) {
     g_charge(4);
     uint32_t on = g_read32(t);
     uint32_t result = g_gpr(3);
+    g_set_gpr(26, on);
+    g_set_gpr(30, result);
     int own = 0;
     if (id == 0x156) {
         g_charge(4);
         uint32_t r = g_read32(a + 8);
         uint32_t mask = slw(1, s);
+        g_set_gpr(28, r);
+        g_set_gpr(31, mask);
         for (;;) {
             g_charge(2);
             if (r == 0)
                 break;
             g_charge(2);
             g_set_gpr(3, r);
-            g_call(GET_FIELD30_80093790);
+            g_call_from(GET_FIELD30_80093790, 0x80129900);
             g_charge(3);
             uint32_t v = g_gpr(3);
             uint32_t w = v & ~mask;
@@ -289,9 +349,10 @@ void Handler_SetBitOfList30_80129884(void) {
             g_charge(2);
             g_set_gpr(4, w);
             g_set_gpr(3, r);
-            g_call(SET_FIELD30_80093788);
+            g_call_from(SET_FIELD30_80093788, 0x80129918);
             g_charge(1);
             r = g_read32(r + 0x14);
+            g_set_gpr(28, r);
         }
         own = 1;
     } else if (id > 0x156) {
@@ -306,7 +367,7 @@ void Handler_SetBitOfList30_80129884(void) {
     if (own) {
         g_charge(2);
         g_set_gpr(3, a);
-        g_call(GET_FIELD30_80093790);
+        g_call_from(GET_FIELD30_80093790, 0x8012992C);
         g_charge(5);
         uint32_t v = g_gpr(3);
         uint32_t mask = slw(1, s);
@@ -318,11 +379,11 @@ void Handler_SetBitOfList30_80129884(void) {
         g_charge(2);
         g_set_gpr(4, w);
         g_set_gpr(3, a);
-        g_call(SET_FIELD30_80093788);
+        g_call_from(SET_FIELD30_80093788, 0x8012994C);
     }
     g_charge(17);
     G_RETURN(result);
-    g_set_gpr(1, sp);
+    close_frame(&f);
 }
 
 // 80129DD8 (context, next) -> next: with id the word at next - 0xC,
@@ -334,13 +395,19 @@ void Handler_SetBitOfList30_80129884(void) {
 // Other ids do nothing more. Time: 11 before the first call, 3 before the second, 2
 // after it; id above 0x105: 1 and 9; 0x105: 2 before the call, 2 after, 2 when r is not
 // 0, 9; below 0x105: 1 and 2, then 1 and 9 below 0x104; 0x104: 2 before the call, 3
-// after; 9 for a word 0; else 3 before the last call, 1 and 9 after.
+// after; 9 for a word 0; else 3 before the last call, 1 and 9 after. Frame: 0x20
+// bytes, r29-r31 at +0x14, +0x18, +0x1C holding context, next and the id during the
+// calls, t at +8.
 void Handler_ClearByIdChain_80129DD8(void) {
     uint32_t context = G_ARG(0), next = G_ARG(1);
-    uint32_t sp = g_gpr(1), frame = sp - 0x20, t = frame + 8;
+    Frame f;
     g_charge(11);
-    g_set_gpr(1, frame);
+    open_frame(&f, 0x20, 29, 0x14);
+    uint32_t t = f.frame + 8;
+    g_set_gpr(30, next);
+    g_set_gpr(29, context);
     int32_t id = (int32_t)g_read32(next - 0xC);
+    g_set_gpr(31, (uint32_t)id);
     g_set_gpr(3, (uint32_t)id);
     g_call(TABLE8022A248_BYTE4_80106B74);
     g_charge(3);
@@ -380,7 +447,7 @@ void Handler_ClearByIdChain_80129DD8(void) {
     }
     g_charge(9);
     G_RETURN(next);
-    g_set_gpr(1, sp);
+    close_frame(&f);
 }
 
 // 8012E964 (context, next) -> r3: two float arguments are taken in turn with
@@ -392,14 +459,17 @@ void Handler_ClearByIdChain_80129DD8(void) {
 // call, 3 before the second, 4 before the third, 3 before the fourth, 8 after it.
 void Handler_SetTwoFloats_8012E964(void) {
     uint32_t context = G_ARG(0);
-    uint32_t sp = g_gpr(1), frame = sp - 0x20, t = frame + 8;
+    Frame f;
     g_charge(8);
-    g_set_gpr(1, frame);
+    open_frame(&f, 0x20, 30, 0x18);
+    uint32_t t = f.frame + 8;
+    g_set_gpr(30, context);
     g_set_gpr(5, t);
     g_call(DISPATCH_BY_KIND_80136234);
     g_charge(3);
     uint32_t result = g_gpr(3);
     g_set_fpr_single(1, load_single(t));
+    g_set_gpr(31, result);
     g_call(SET_FLOAT805D9214_80111F9C);
     g_charge(4);
     g_set_gpr(3, context);
@@ -409,20 +479,24 @@ void Handler_SetTwoFloats_8012E964(void) {
     g_charge(3);
     result = g_gpr(3);
     g_set_fpr_single(1, load_single(t));
+    g_set_gpr(31, result);
     g_call(SET_FLOAT805D9218_80111FA4);
     g_charge(8);
     G_RETURN(result);
-    g_set_gpr(1, sp);
+    close_frame(&f);
 }
 
 // 80131CF0 (a, b) -> index or -1: when the count at 805D9270 is below 10 (unsigned), the
 // index is the count and the count goes up by one, and InitRecord554_80131C8C (index, a)
 // is called (r5 = b, r6 = index, r7 = a, as the original leaves them); else the index
 // is -1 and nothing is called. Callers: 80051FDC, 80132200. Time: 9; 3 when below 10,
-// else 1; 3; 3 before the call when the index is not negative; 7.
+// else 1; 3; 3 before the call when the index is not negative; 7. Frame: 0x10 bytes,
+// r31 at +0xC holding the index during the call (on every path).
 void TakeRecord554_80131CF0(void) {
     uint32_t a = G_ARG(0), b = G_ARG(1);
+    Frame f;
     g_charge(9);
+    open_frame(&f, 0x10, 31, 0xC);
     uint32_t index = g_read32(COUNT_805D9270);
     if (index < 10) {
         g_charge(3);
@@ -432,6 +506,7 @@ void TakeRecord554_80131CF0(void) {
         index = 0xFFFFFFFFu;
     }
     g_charge(3);
+    g_set_gpr(31, index);
     if ((int32_t)index >= 0) {
         g_charge(3);
         g_set_gpr(3, index);
@@ -443,6 +518,7 @@ void TakeRecord554_80131CF0(void) {
     }
     g_charge(7);
     G_RETURN(index);
+    close_frame(&f);
 }
 
 // 80132398 (context, next) -> r3: an index k and a single x are taken in turn with
@@ -454,14 +530,18 @@ void TakeRecord554_80131CF0(void) {
 // and 8 for id 0x345, else 8 and 8.
 void Handler_SetSquare554_80132398(void) {
     uint32_t context = G_ARG(0), next = G_ARG(1);
-    uint32_t sp = g_gpr(1), frame = sp - 0x30, t = frame + 8;
+    Frame f;
     g_charge(10);
-    g_set_gpr(1, frame);
+    open_frame(&f, 0x30, 29, 0x24);
+    uint32_t t = f.frame + 8;
+    g_set_gpr(29, context);
     int32_t id = (int32_t)g_read32(next - 0xC);
+    g_set_gpr(31, (uint32_t)id);
     g_set_gpr(5, t);
     g_call(DISPATCH_BY_KIND_80136234);
     g_charge(5);
     uint32_t k = g_read32(t);
+    g_set_gpr(30, k);
     g_set_gpr(4, g_gpr(3));
     g_set_gpr(3, context);
     g_set_gpr(5, t);
@@ -481,17 +561,21 @@ void Handler_SetSquare554_80132398(void) {
     }
     g_charge(8);
     g_set_fpr_single(0, square);
-    g_set_gpr(1, sp);
+    close_frame(&f);
 }
 
 // The shape of 80133F20 and 80133F78: (p) -> r3. q = ReadWord0_800FF5F8 (the word at
 // GetWord4_8006C4CC (p) + 0xC); the byte at q + 0x14 = flag; when the word w at q + at is
 // not 0, the result is 8013666C (p, w) as it comes, else 0. Time: 6 before the first
 // call, 2 before the second, 5 after it; then 2 before the last call and 1 after it, or
-// 1; 6.
+// 1; 6. Frame: 0x10 bytes, r31 at +0xC holding p during the calls. 8013666C calls
+// through a pointer (tools/g_call_check.py).
 static void flag14_and_call(uint8_t flag, uint32_t at) {
     uint32_t p = G_ARG(0);
+    Frame f;
     g_charge(6);
+    open_frame(&f, 0x10, 31, 0xC);
+    g_set_gpr(31, p);
     g_call(GET_WORD4_8006C4CC);
     g_charge(2);
     g_set_gpr(3, g_read32(g_gpr(3) + 0xC));
@@ -510,12 +594,17 @@ static void flag14_and_call(uint8_t flag, uint32_t at) {
         g_charge(1);
         G_RETURN(0);
     }
+    close_frame(&f);
     g_charge(6);
 }
 
 // 80133F20 (p) -> r3: the byte at q + 0x14 = 1, then 8013666C (p, the word at q + 4) or 0,
 // q as above. Caller: 8003B128.
-// NOT LISTED in natives.def: a function it calls calls through a pointer, so a thread switch cannot be ruled out (8013666C; tools/g_call_check.py), which g_call does not allow.
+// What 8013666C runs through its pointers is, at times, code that waits with interrupts
+// on for something only an interrupt handler does (three instructions at 80026F58, after
+// ARQPostRequest, until a byte is cleared). Until interrupts were taken inside the
+// calls a native function makes, the game stood still there, and this function and the
+// next were kept unlisted (2026-12-20 to 2026-12-22).
 void Flag14OnCall4_80133F20(void) { flag14_and_call(1, 4); }
 
 // 80133F78 (p) -> r3: the byte at q + 0x14 = 0, then 8013666C (p, the word at q + 8) or 0,
@@ -528,11 +617,13 @@ void Flag14OffCall8_80133F78(void) { flag14_and_call(0, 8); }
 // table of 16-byte entries indexed by the low byte of i, of offsets into base (a guess).
 // Callers: 8010B4D8, 80110E70, 80110EEC, 8011BD40, 8011D1B0, 80122D7C, 80122DD8,
 // 80122F44, 8012C900, 8012FAD8, 8012FD9C, 80132D14, 80132D3C, 80133264, 80133298,
-// 801358F4. Time: 14 before the call, 5 after.
-// NOT LISTED in natives.def: a function it calls calls through a pointer, so a thread switch cannot be ruled out (80134E14; tools/g_call_check.py), which g_call does not allow.
+// 801358F4. Time: 14 before the call, 5 after. Frame: 0x10 bytes, no saved register.
+// 80134E14 calls through a pointer (tools/g_call_check.py).
 void Lookup_80134E78(void) {
     uint32_t i = G_ARG(0), p = G_ARG(2);
+    Frame f;
     g_charge(14);
+    open_frame(&f, 0x10, 32, 0);
     uint32_t off = (i << 4) & 0xFF0;
     uint32_t c = g_read32(p + 0xC);
     uint32_t first = g_read32(c);
@@ -544,15 +635,21 @@ void Lookup_80134E78(void) {
     g_set_gpr(5, after);
     g_set_gpr(7, base);
     g_call(CALL_80134E14);
+    close_frame(&f);
     g_charge(5);
 }
 
 // The shape of 801350B4, 80135144 and 8013521C: (dst, b, src) -> 1: 800F0AA4 (src), with
 // the other registers as they came, then the word at src (read after the call) goes to
-// dst, as a byte or as a word. Time: 9 before the call, 10 after.
+// dst, as a byte or as a word. Time: 9 before the call, 10 after. Frame: 0x10 bytes,
+// r31 at +0xC holding src and r30 at +8 holding dst during the call.
 static void call_then_store(int as_word) {
     uint32_t dst = G_ARG(0), src = G_ARG(2);
+    Frame f;
     g_charge(9);
+    open_frame(&f, 0x10, 30, 8);
+    g_set_gpr(31, src);
+    g_set_gpr(30, dst);
     g_set_gpr(3, src);
     g_call(CALL_800F0AA4);
     g_charge(10);
@@ -562,6 +659,7 @@ static void call_then_store(int as_word) {
     else
         g_write8(dst, (uint8_t)value);
     G_RETURN(1);
+    close_frame(&f);
 }
 
 // 801350B4 (dst, b, src) -> 1: 800F0AA4 (src), then the byte at dst = the low byte of the
@@ -575,23 +673,34 @@ void CallThenStoreByte_80135144(void) { call_then_store(0); }
 void CallThenStoreWord_8013521C(void) { call_then_store(1); }
 
 // 80135810 (a, q, c) -> 8013567C (a, q, c, the word at q) as it comes. Time: 5 before
-// the call, 5 after.
-// NOT LISTED in natives.def: a function it calls calls through a pointer, so a thread switch cannot be ruled out (8013567C; tools/g_call_check.py), which g_call does not allow.
+// the call, 5 after. Frame: 0x10 bytes, no saved register. 8013567C calls through a
+// pointer (tools/g_call_check.py).
+// Like 80133F20 above, it was kept unlisted until interrupts were taken inside calls.
 void CallWithWord0_80135810(void) {
+    Frame f;
     g_charge(5);
+    open_frame(&f, 0x10, 32, 0);
     g_set_gpr(6, g_read32(G_ARG(1)));
     g_call(CALL_8013567C);
+    close_frame(&f);
     g_charge(5);
 }
 
 // 801358B0 (a, q, d) -> q + 0xC: with i the low byte of the word at q (read first),
 // Lookup_80134E78 (i, 0, v, d), v being ReadWord0_800FF5F8 (the word at
 // GetWord4_8006C4CC (a) + 0xC); GetWord4 gets the registers as they came. Time: 11
-// before the first call, 2 before the second, 5 before the third, 9 after it.
+// before the first call, 2 before the second, 5 before the third, 9 after it. Frame:
+// 0x20 bytes, r29-r31 at +0x14, +0x18, +0x1C holding q, d and i during the calls.
+// Lookup_80134E78 calls through a pointer (tools/g_call_check.py).
 void LookupByteOfQ_801358B0(void) {
     uint32_t q = G_ARG(1), d = G_ARG(2);
+    Frame f;
     g_charge(11);
+    open_frame(&f, 0x20, 29, 0x14);
+    g_set_gpr(30, d);
+    g_set_gpr(29, q);
     uint32_t i = g_read32(q) & 0xFF;
+    g_set_gpr(31, i);
     g_call(GET_WORD4_8006C4CC);
     g_charge(2);
     g_set_gpr(3, g_read32(g_gpr(3) + 0xC));
@@ -604,6 +713,7 @@ void LookupByteOfQ_801358B0(void) {
     g_call(LOOKUP_80134E78);
     g_charge(9);
     G_RETURN(q + 0xC);
+    close_frame(&f);
 }
 
 // 80136284 (p, b, c) -> r: r starts as the low byte of the word at p. When bit 0x20 of
@@ -613,15 +723,19 @@ void LookupByteOfQ_801358B0(void) {
 // the byte at 805D9291 = 0x20 and the byte at 805D9290 = 1. Caller: 8013635C. Time: 10;
 // 7 when bit 0x20 is set; else 3, then 2 and 7 for 805D9290 not 0; else 3; for bit 4
 // set 3 before the call, 2 after, then 5 and 7 for a byte not 0, or 3, 5 and 7; for bit
-// 4 clear 3, 5 and 7.
+// 4 clear 3, 5 and 7. Frame: 0x10 bytes, r31 at +0xC holding r (on every path).
 void Flags805D9291_Merge_80136284(void) {
     uint32_t p = G_ARG(0), b = G_ARG(1), c = G_ARG(2);
+    Frame f;
     g_charge(10);
+    open_frame(&f, 0x10, 31, 0xC);
     uint8_t flags = g_read8(FLAGS_805D9291);
     uint32_t r = g_read32(p) & 0xFF;
+    g_set_gpr(31, r);
     if ((flags & 0x20) == 0x20) {
         g_charge(7);
         G_RETURN(r);
+        close_frame(&f);
         return;
     }
     g_charge(3);
@@ -629,6 +743,7 @@ void Flags805D9291_Merge_80136284(void) {
         g_charge(2 + 7);
         g_write8(FLAG_805D9290, 0);
         G_RETURN(r);
+        close_frame(&f);
         return;
     }
     g_charge(3);
@@ -650,6 +765,7 @@ void Flags805D9291_Merge_80136284(void) {
     g_write8(FLAGS_805D9291, 0x20);
     g_write8(FLAG_805D9290, 1);
     G_RETURN(r);
+    close_frame(&f);
 }
 
 // 8013652C (p, q) -> a byte, or 0x10: the word at 805D92A4 = q and the byte at 805D9298
@@ -662,20 +778,25 @@ void Flags805D9291_Merge_80136284(void) {
 // Caller: 801366E8. Time: 14; 2 and 8 for e 0; else 5 before the call, 6 after; 2
 // before the second call and 1 after it when below; 3; 3 for a word 8; 4 before the
 // last call, 5 after; 1 and 8 when bit 8 is set; else 3, then 1 and 8 when bit 2 is
-// set, else 1, 1 and 8.
-// NOT LISTED in natives.def: a function it calls calls through a pointer, so a thread switch cannot be ruled out (80136318; tools/g_call_check.py), which g_call does not allow.
+// set, else 1, 1 and 8. Frame: 0x30 bytes, r29-r31 at +0x24, +0x28, +0x2C holding p,
+// q and e during the calls (on every path), t at +8. 80136318 calls through a pointer
+// (tools/g_call_check.py).
 void SelectAndRun_8013652C(void) {
     uint32_t p = G_ARG(0), q = G_ARG(1);
-    uint32_t sp = g_gpr(1), frame = sp - 0x30, t = frame + 8;
+    Frame f;
     g_charge(14);
-    g_set_gpr(1, frame);
+    open_frame(&f, 0x30, 29, 0x24);
+    uint32_t t = f.frame + 8;
+    g_set_gpr(30, q);
+    g_set_gpr(29, p);
     g_write32(CURRENT_805D92A4, q);
     g_write8(FLAG_805D9298, 1);
     uint32_t e = g_read32(q + 4);
+    g_set_gpr(31, e);
     if (e == 0) {
         g_charge(2 + 8);
         G_RETURN(0x10);
-        g_set_gpr(1, sp);
+        close_frame(&f);
         return;
     }
     g_charge(5);
@@ -694,11 +815,13 @@ void SelectAndRun_8013652C(void) {
         g_call(RECORD68_SELECT_ENTRY_80133E68);
         g_charge(1);
         e = g_gpr(3);
+        g_set_gpr(31, e);
     }
     g_charge(3);
     if ((int32_t)g_read32(e + 4) == 8) {
         g_charge(3);
         e = g_read32(g_read32(g_read32(q + 8) + 0x104));
+        g_set_gpr(31, e);
     }
     g_charge(4);
     g_set_gpr(3, p);
@@ -721,5 +844,5 @@ void SelectAndRun_8013652C(void) {
     }
     g_charge(8);
     G_RETURN(word & 0xFF);
-    g_set_gpr(1, sp);
+    close_frame(&f);
 }

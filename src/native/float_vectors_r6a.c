@@ -56,14 +56,32 @@ static double load_single(uint32_t addr) {
 // Vec3TimesMatrix3x3_Safe_800778A8 does the same without translation.
 // Time: 11 before the first call, 2 before the second, 50 after.
 // Callers (all direct): 80077794, 8007779C (both in 80077764).
+// The original's frame (docs/NATIVE.md, "The stack frame"): 0x20 bytes, the back chain,
+// the return address at sp + 4, r31, r30, r29 saved at sp - 4, - 8, - 0xC and holding
+// v, m, out during the two calls; r1 and the three registers back before the float work.
 void Vec3TimesMatrix4x4Point_800777B0(void) {
     uint32_t out = G_ARG(0), m = G_ARG(1), v = G_ARG(2);
     g_charge(11);
+    uint32_t sp = g_gpr(1);
+    uint32_t s29 = g_gpr(29), s30 = g_gpr(30), s31 = g_gpr(31);
+    g_write32(sp - 0x20, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, s31);
+    g_set_gpr(31, v);
+    g_write32(sp - 8, s30);
+    g_set_gpr(30, m);
+    g_write32(sp - 0xC, s29);
+    g_set_gpr(29, out);
+    g_set_gpr(1, sp - 0x20);
     g_set_gpr(3, m);
-    g_call(NOTHING_8007861C);
+    g_call_from(NOTHING_8007861C, 0x800777D8);
     g_charge(2);
     g_set_gpr(3, v);
-    g_call(NOTHING_8007861C);
+    g_call_from(NOTHING_8007861C, 0x800777E0);
+    g_set_gpr(31, s31);
+    g_set_gpr(30, s30);
+    g_set_gpr(29, s29);
+    g_set_gpr(1, sp);
     g_charge(50);
     double reread = 0;
     for (uint32_t k = 0; k < 3; k++) {

@@ -5,7 +5,10 @@
 // what the code does with them, and a reading of it marked as a guess.
 //
 // Time: each block as the generated code charges it (tools/blocks.py); a callee passes
-// its own time.
+// its own time. Each builds the original's stack frame around its calls (since round
+// 12; docs/NATIVE.md, "The stack frame"): the back chain and the return address on
+// every path, the saved registers in their slots and holding the original's values
+// during the calls, r1 lowered to the frame for the calls.
 #include "guest/guest.h"
 #include "native.h"
 
@@ -23,6 +26,21 @@ static uint32_t get_word4(uint32_t object) {
     g_set_gpr(3, object);
     g_call(GET_WORD_4_8006C4CC);
     return g_gpr(3);
+}
+
+// The same for a call the original makes from one of two places (the bl at site).
+static uint32_t get_word4_from(uint32_t object, uint32_t site) {
+    g_set_gpr(3, object);
+    g_call_from(GET_WORD_4_8006C4CC, site);
+    return g_gpr(3);
+}
+
+// The original's prologue: the back chain at sp - size and the return address at
+// sp + 4; r1 is not changed. Returns the frame's address.
+static uint32_t write_frame(uint32_t sp, uint32_t size) {
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    return sp - size;
 }
 
 // 800920BC (object, node) -> list: moves node to the front of list = GetWord4 (object).
@@ -43,9 +61,17 @@ static uint32_t get_word4(uint32_t object) {
 // when node's list is not null 7 + 4 and 2 for each of first and last that was node;
 // then 7, 4, 3 before the first three calls, 3 + 2 before the fourth and 2 after it, 2
 // and 3 before the last two, 10 after.
+// Frame 0x10 bytes: r31 saved at +0xC, r30 at +8; r31 = node, r30 = object during the
+// calls. The fourth call is the one at 80092190 (list's last 0) or 800921A0.
 void List_MoveToFront_800920BC(void) {
     uint32_t object = G_ARG(0), node = G_ARG(1);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31), saved30 = g_gpr(30);
     g_charge(10);
+    uint32_t frame = write_frame(sp, 0x10);
+    g_write32(frame + 0xC, saved31);
+    g_set_gpr(31, node);
+    g_write32(frame + 8, saved30);
+    g_set_gpr(30, object);
     uint32_t next = g_read32(node + 4);
     if (next != 0) {
         g_charge(2);
@@ -79,6 +105,7 @@ void List_MoveToFront_800920BC(void) {
     g_write32(node + 8, 0);
     g_write32(node + 0xC, 0);
     g_write32(node + 8, 0);
+    g_set_gpr(1, frame);
     uint32_t list = get_word4(object);
     g_charge(4);
     g_write32(node + 4, g_read32(list));
@@ -89,12 +116,12 @@ void List_MoveToFront_800920BC(void) {
     g_charge(3);
     if (g_read32(list + 4) == 0) {
         g_charge(2);
-        list = get_word4(object);
+        list = get_word4_from(object, 0x80092190);
         g_charge(2);
         g_write32(list + 4, node);
     } else {
         g_charge(2);
-        list = get_word4(object);
+        list = get_word4_from(object, 0x800921A0);
         g_charge(2);
         g_write32(g_read32(list) + 8, node);
     }
@@ -103,6 +130,9 @@ void List_MoveToFront_800920BC(void) {
     g_charge(3);
     g_write32(list, node);
     list = get_word4(object);
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(1, sp);
     g_charge(10);
     g_write32(list + 8, g_read32(list + 8) + 1);
     G_RETURN(list);
@@ -122,16 +152,28 @@ void List_MoveToFront_800920BC(void) {
 // (24); otherwise 3 + 4 + 2, then 2 (b = 0, v not 1), 3 (b = 0, v = 1, stored), 1
 // (b above 0), 5 (b = -1, stored), 4 (b below -1); then 3 + 1 + 7 for v not 1, 3 + 3 +
 // 1 + 7 for v = 1 with the byte not 0, 3 + 3 + 2 before the push and 1 + 7 after.
+// Frame 0x10 bytes: r31 saved at +0xC, r30 at +8; r31 = value, r30 = object during the
+// calls.
 void Record_SetPending195_800923DC(void) {
     uint32_t object = G_ARG(0), value = G_ARG(1);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31), saved30 = g_gpr(30);
     g_charge(8);
+    uint32_t frame = write_frame(sp, 0x10);
+    g_write32(frame + 0xC, saved31);
+    g_set_gpr(31, value);
+    g_write32(frame + 8, saved30);
+    g_set_gpr(30, object);
+    g_set_gpr(1, frame);
     g_set_gpr(3, object);
     g_set_gpr(4, value);
     g_call(GET_WORD_4_8006C4CC);
+    g_set_gpr(1, sp);
     uint32_t r = g_gpr(3);
     int32_t v = (int8_t)(uint8_t)value;
     g_charge(3);
     if (v == -1) {
+        g_set_gpr(31, saved31);
+        g_set_gpr(30, saved30);
         g_charge(2 + 7);
         G_RETURN(0);
         return;
@@ -139,6 +181,8 @@ void Record_SetPending195_800923DC(void) {
     g_charge(4);
     int32_t b = (int8_t)g_read8(r + 0x195);
     if (b == v) {
+        g_set_gpr(31, saved31);
+        g_set_gpr(30, saved30);
         g_charge(2 + 7);
         G_RETURN(0);
         return;
@@ -168,9 +212,13 @@ void Record_SetPending195_800923DC(void) {
             g_charge(2);
             g_set_gpr(3, object);
             g_set_gpr(4, (uint32_t)v);
+            g_set_gpr(1, frame);
             g_call(LIST_PUSH_FRONT_80090078);
+            g_set_gpr(1, sp);
         }
     }
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
     g_charge(1 + 7);
     G_RETURN(1);
 }
@@ -189,18 +237,35 @@ void Record_SetPending195_800923DC(void) {
 // 4 + 3, then 2 + 2 before the set and 1 + 3 + 8 after; or 2 + 2 before the second test
 // and 2 after it, then 2 before the clear and 2 before the removal, 3 + 8 after it; or
 // without a removal 3 + 8.
+// Frame 0x20 bytes: r31 saved at +0x1C, r30 at +0x18, r29 at +0x14; r29 = object
+// during the calls, r31 = r and r30 = the word at r + 0x188 from the second call on
+// (both as they came during the first).
 void Record_CommitPending195_80092528(void) {
     uint32_t object = G_ARG(0);
+    uint32_t sp = g_gpr(1);
+    uint32_t saved31 = g_gpr(31), saved30 = g_gpr(30), saved29 = g_gpr(29);
     g_charge(8);
+    uint32_t frame = write_frame(sp, 0x20);
+    g_write32(frame + 0x1C, saved31);
+    g_write32(frame + 0x18, saved30);
+    g_write32(frame + 0x14, saved29);
+    g_set_gpr(29, object);
+    g_set_gpr(1, frame);
     uint32_t r = get_word4(object);
+    g_set_gpr(31, r);
     g_charge(4);
     if (g_read8(r + 0x196) == 0) {
+        g_set_gpr(31, saved31);
+        g_set_gpr(30, saved30);
+        g_set_gpr(29, saved29);
+        g_set_gpr(1, sp);
         g_charge(2 + 8);
         G_RETURN(0);
         return;
     }
     g_charge(3);
     uint32_t result = g_read32(r + 0x188);
+    g_set_gpr(30, result);
     g_set_gpr(3, object);
     g_call(BYTE_195_IS_ONE_NOT_194_80092490);
     g_charge(2);
@@ -223,6 +288,10 @@ void Record_CommitPending195_80092528(void) {
             g_call(LIST_REMOVE_80090140);
         }
     }
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(29, saved29);
+    g_set_gpr(1, sp);
     g_charge(3 + 8);
     g_write8(r + 0x195, 0xFF);
     G_RETURN(result);

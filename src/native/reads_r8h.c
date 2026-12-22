@@ -115,14 +115,20 @@ void Address803B625C_801CF5E0(void) {
 }
 
 // 801D1FA4 (p) -> GetField10_801D932C (q) as it comes, where q is the word at p + 0x18:
-// so the word at q + 0x10. The call is made whatever q is. The stack frame is not
-// reproduced: nothing in it goes to the callee. Time: 5 before the call, 5 after it
+// so the word at q + 0x10. The call is made whatever q is. Frame 0x10, as the
+// original's: back chain and return address, r1 at the frame during the call.
+// Time: 5 before the call, 5 after it
 // (four instructions, one of them the restore of the link register, which counts 2);
 // the callee passes its own 2. Caller: 801C5F1C (in 801C56A4).
 void Field18Field10_801D1FA4(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
     g_charge(5);
     g_set_gpr(3, g_read32(p + 0x18));
     g_call(GET_FIELD10_801D932C);
+    g_set_gpr(1, sp);
     g_charge(5);
 }

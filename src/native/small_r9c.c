@@ -109,11 +109,20 @@ void ResetWords8B3C8B40_7430_749C_8009D47C(void) {
 // field (an angle, 30 degrees, by the value): a guess. Float registers: f0 = that
 // single (both halves), loaded after the call as in the original; no other. Caller:
 // 800EAECC (in 800E9868; the only direct one). Time: 6 before the call, 12 after.
+// Frame 0x10 bytes (since round 12): r31 saved at +0xC and = p during the call.
 void Setup80227E3CAngle_800E85FC(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1), frame = sp - 0x10, saved31 = g_gpr(31);
     g_charge(6);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0xC, saved31);
+    g_set_gpr(31, p);
+    g_set_gpr(1, frame);
     g_set_gpr(3, p);
     g_call(STORE_TABLE_80228058_800EB93C);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(12);
     g_write32(p + 0x1C, ADDRESS_80227E3C);
     g_write32(p + 0x2C, g_read32(PI_OVER_6_805DB20C));
@@ -136,11 +145,20 @@ void Table80227DC0_Get_800EB24C(void) {
 // 80227FF4 (over the 80228058 the callee stored). As 800E85FC, without the angle.
 // Caller: 800E9BF4 (in 800E9868; the only direct one). Time: 6 before the call, 10
 // after.
+// Frame 0x10 bytes (since round 12): r31 saved at +0xC and = p during the call.
 void Setup80227FF4_800EB55C(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1), frame = sp - 0x10, saved31 = g_gpr(31);
     g_charge(6);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0xC, saved31);
+    g_set_gpr(31, p);
+    g_set_gpr(1, frame);
     g_set_gpr(3, p);
     g_call(STORE_TABLE_80228058_800EB93C);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(10);
     g_write32(p + 0x1C, ADDRESS_80227FF4);
     G_RETURN(p);

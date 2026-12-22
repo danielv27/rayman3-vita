@@ -9,8 +9,11 @@
 // blocks only, the block with the call charged before it; the `mtlr` counts 2. The
 // helper passes its own time. Callers listed are all direct `bl` sites in the binary.
 //
-// The stack frame and the saved r31 are not reproduced (below the caller's stack
-// pointer). Every function here has one path.
+// Frames (since round 12): each builds the original's 0x10-byte frame around its call:
+// the back chain at sp - 0x10, the return address at sp + 4, r1 at the frame during the
+// call; the ones that keep their first argument save r31 at sp - 4 (frame + 0xC) and hold
+// the argument in r31 during the call. r1 and r31 are put back before returning. Every
+// function here has one path.
 #include "guest/guest.h"
 #include "native.h"
 
@@ -24,26 +27,53 @@ enum {
     RETURN_ARG1 = 0x8018AB6C,       // (unused, value) -> value
 };
 
+// stwu r1, -0x10(r1) and the return address at sp + 4; r1 = the frame. Returns the
+// caller's sp.
+static uint32_t open_frame(void) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
+    return sp;
+}
+
+// As open_frame, and r31 saved at sp - 4 and set to `self`. Returns the caller's sp; the
+// saved r31 goes to *saved31.
+static uint32_t open_frame_r31(uint32_t self, uint32_t *saved31) {
+    uint32_t sp = open_frame();
+    *saved31 = g_gpr(31);
+    g_write32(sp - 4, *saved31);
+    g_set_gpr(31, self);
+    return sp;
+}
+
 // Calls `callee` with r3 as given and returns its r3 unchanged: 4 before, 5 after.
 static void forward_read(uint32_t callee) {
     g_charge(4);
+    uint32_t sp = open_frame();
     g_call(callee);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
 // Calls `callee` with r3 as given and returns its r3 plus `offset`: 4 before, 6 after.
 static void forward_read_plus(uint32_t callee, uint32_t offset) {
     g_charge(4);
+    uint32_t sp = open_frame();
     g_call(callee);
+    g_set_gpr(1, sp);
     g_charge(6);
     G_RETURN(g_gpr(3) + offset);
 }
 
 // Calls `callee` with r3 and r4 as given and returns the original r3: 6 before, 7 after.
 static void call_return_self(uint32_t callee) {
-    uint32_t self = G_ARG(0);
+    uint32_t self = G_ARG(0), saved31;
     g_charge(6);
+    uint32_t sp = open_frame_r31(self, &saved31);
     g_call(callee);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(7);
     G_RETURN(self);
 }
@@ -51,10 +81,13 @@ static void call_return_self(uint32_t callee) {
 // (p, src) -> p. Reads the word at src, passes it to StoreWord(p, word) in r4 (left
 // there, as the original leaves it) and returns p: 7 before, 7 after.
 static void store_from_return_self(void) {
-    uint32_t self = G_ARG(0);
+    uint32_t self = G_ARG(0), saved31;
     g_charge(7);
+    uint32_t sp = open_frame_r31(self, &saved31);
     g_set_gpr(4, g_read32(G_ARG(1)));
     g_call(STORE_WORD);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(7);
     G_RETURN(self);
 }
@@ -87,9 +120,11 @@ void ReadWordPlus4_8018A460(void) { forward_read_plus(READ_WORD, 4); }
 void AddressPlus10_8018A36C(void) {
     uint32_t p = G_ARG(0);
     g_charge(7);
+    uint32_t sp = open_frame();
     g_set_gpr(4, p + 0x10);
-    g_set_gpr(3, g_gpr(1) - 0x10 + 8);
+    g_set_gpr(3, sp - 0x10 + 8);
     g_call(RETURN_ARG1);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 

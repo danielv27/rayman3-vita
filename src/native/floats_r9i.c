@@ -82,8 +82,16 @@ static uint32_t float_to_bits(float f) {
 // registers: f0 = the constant (lfs), set before the calls; the callee loads the same
 // constant into f0 itself. Time: 12; 3 for each test and 8 for each entry; 3; 2
 // before and 4 after each of the 18 calls; 7.
+// Frame 0x10 bytes (since round 12): r31 saved at +0xC, r30 at +8; during call k,
+// r30 = k and r31 = the record's address (8042F620 + k * 0xFC).
 void ResetEntriesAndRecords_80073BFC(void) {
+    uint32_t sp = g_gpr(1), frame = sp - 0x10;
+    uint32_t saved31 = g_gpr(31), saved30 = g_gpr(30);
     g_charge(12);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0xC, saved31);
+    g_write32(frame + 8, saved30);
     uint32_t zero = g_read32(ZERO_805DA750);
     g_set_fpr_single(0, widen_single(zero));
     for (uint32_t i = 0;; i++) {
@@ -95,12 +103,18 @@ void ResetEntriesAndRecords_80073BFC(void) {
         g_write32(g_read32(ENTRIES_80430904) + i * 0x34 + 0x2C, zero);
     }
     g_charge(3);
+    g_set_gpr(1, frame);
     for (uint32_t k = 0; k < 18; k++) {
         g_charge(2);
+        g_set_gpr(30, k);
+        g_set_gpr(31, TABLE_8042F620 + k * 0xFC);
         g_set_gpr(3, TABLE_8042F620 + 0xE0 + k * 0xFC);
         g_call(CLEAR_FIELDS_80073BD8);
         g_charge(4);
     }
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(1, sp);
     g_charge(7);
 }
 

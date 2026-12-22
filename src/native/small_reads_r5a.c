@@ -6,7 +6,9 @@
 //
 // Time: each path's blocks as the generated code charges them; for the two that call a
 // function, the block with the call is charged before it and the callee passes its own
-// time. Callers named are all the direct calls in the binary.
+// time. Callers named are all the direct calls in the binary. The two that call build
+// the original's stack frame (docs/NATIVE.md, "The stack frame"): 0x10 bytes, the back
+// chain and the return address, no saved register, r1 at the frame during the calls.
 #include "guest/guest.h"
 #include "native.h"
 
@@ -24,7 +26,12 @@ enum {
 // Caller: 8000FA8C. Time: 4 before the call, 6 after.
 void BigStructByte0_Is2Or6Or8_Byte_8000FA14(void) {
     g_charge(4);
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
     g_call(BIG_STRUCT_BYTE0_IS_2_6_8);
+    g_set_gpr(1, sp);
     g_charge(6);
     G_RETURN(g_gpr(3) & 0xFF);
 }
@@ -71,14 +78,20 @@ void Address803E7C0D_80031FE0(void) {
 // 6 after, or 9 when nothing was found.
 void SortedList16_LookupFieldA4_800339B8(void) {
     g_charge(4);
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
     g_call(SORTED_LIST16_LOOKUP);
     if ((int16_t)g_gpr(3) == -1) {
         g_charge(9);
         G_RETURN(0);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(4);
     g_call(TABLE_80434854_FIELD_A4);
+    g_set_gpr(1, sp);
     g_charge(6);
 }
 

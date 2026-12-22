@@ -485,8 +485,9 @@ void CallOnFieldsCCAnd120_80087B90(void) {
 // r3 as the last callee leaves it (n with no call). Frame 0x40 bytes: r24-r31 saved
 // at +0x20..+0x3C (stmw); during the calls r24 = n, r25 = records, r26 = c, r27 = the
 // flag, r28 = j, r29 = i, r30 = record i, r31 = record j (r28 and r31 hold the caller's
-// values until the first inner loop, and the last inner loop's after it). Caller:
-// 80083B18 (in 800832FC). Time per block below.
+// values until the first inner loop, and the last inner loop's after it). The two
+// functions called from two places each (80085664, 800856C8) name their bl
+// (g_call_from). Caller: 80083B18 (in 800832FC). Time per block below.
 void MarkUnobstructedRecords_80088DB4(void) {
     uint32_t n = G_ARG(0), records = G_ARG(1), c = G_ARG(2);
     uint32_t sp = enter_frame(0x40), frame = sp - 0x40;
@@ -507,14 +508,14 @@ void MarkUnobstructedRecords_80088DB4(void) {
             break;
         g_charge(2);
         g_set_gpr(3, ri);
-        g_call(HALF2E_IS_NOT_99_80085664);
+        g_call_from(HALF2E_IS_NOT_99_80085664, 0x80088DE4);
         g_charge(2);
         if ((g_gpr(3) & 0xFF) == 0)
             goto next_i;
         g_charge(3);
         g_set_gpr(3, c);
         g_set_gpr(4, ri);
-        g_call(CALLEE_80088A40_PLUS4_800856C8);
+        g_call_from(CALLEE_80088A40_PLUS4_800856C8, 0x80088DF8);
         g_charge(2);
         if ((g_gpr(3) & 0xFF) == 0)
             goto next_i;
@@ -541,7 +542,7 @@ void MarkUnobstructedRecords_80088DB4(void) {
                 goto next_j;
             g_charge(2);
             g_set_gpr(3, rj);
-            g_call(HALF2E_IS_NOT_99_80085664);
+            g_call_from(HALF2E_IS_NOT_99_80085664, 0x80088E38);
             g_charge(2);
             if ((g_gpr(3) & 0xFF) == 0)
                 goto next_j;
@@ -554,7 +555,7 @@ void MarkUnobstructedRecords_80088DB4(void) {
             g_charge(3);
             g_set_gpr(3, c);
             g_set_gpr(4, rj);
-            g_call(CALLEE_80088A40_PLUS4_800856C8);
+            g_call_from(CALLEE_80088A40_PLUS4_800856C8, 0x80088E5C);
             g_charge(2);
             if ((g_gpr(3) & 0xFF) == 0)
                 goto next_j;

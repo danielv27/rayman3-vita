@@ -8,8 +8,9 @@
 // blocks only, as the generated code charges them; the block with the call is charged
 // before it, and the `mtlr` counts 2. StoreWord passes its own time. Callers listed are
 // all direct `bl` sites in the binary (tools/blocks.py --callers). Each function has one
-// path. The stack frame and the saved r31 are not reproduced (below the caller's stack
-// pointer).
+// path. Each builds the original's stack frame (docs/NATIVE.md, "The stack frame"):
+// 0x10 bytes, the back chain, the return address, r31 saved at sp - 4 and holding p
+// during the call; r1 at the frame during the call, r1 and r31 back after it.
 #include "guest/guest.h"
 #include "native.h"
 
@@ -21,8 +22,16 @@ enum { STORE_WORD_801875A4 = 0x801875A4 };  // (p, value): the word at p = value
 static void copy_word_return_p(void) {
     g_charge(7);
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(31, p);
+    g_set_gpr(1, sp - 0x10);
     g_set_gpr(4, g_read32(G_ARG(1)));
     g_call(STORE_WORD_801875A4);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(7);
     G_RETURN(p);
 }
@@ -32,7 +41,15 @@ static void copy_word_return_p(void) {
 static void store_word_return_p(void) {
     g_charge(6);
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(31, p);
+    g_set_gpr(1, sp - 0x10);
     g_call(STORE_WORD_801875A4);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(7);
     G_RETURN(p);
 }

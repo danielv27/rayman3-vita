@@ -684,7 +684,8 @@ static uint32_t scale127(uint32_t addr, uint32_t frame) {
 // Time: 8; mode 1: 3, then 2 + call, 3 + call (voice set), 6; other: 3 (6 more when
 // the voice is 0), 7 + call, 3, then mode 2: 8 + call, 1; else 3 + call, 1; 6.
 // Frame 0x20: back chain, return address, r31 at sp - 4 (= p during the calls), the
-// conversions' two words at frame + 8 and frame + 0xC.
+// conversions' two words at frame + 8 and frame + 0xC. Both callees are called from
+// more than one place: each call names its bl (g_call_from).
 void SetVoiceLevels_801D744C(void) {
     uint32_t p = G_ARG(0);
     uint32_t sp = g_gpr(1), frame = sp - 0x20, saved31 = g_gpr(31);
@@ -701,11 +702,11 @@ void SetVoiceLevels_801D744C(void) {
             g_charge(2);
             g_set_gpr(3, voice);
             g_set_gpr(4, 0x40);
-            g_call(VOICE_VOLUME_800BD910);
+            g_call_from(VOICE_VOLUME_800BD910, 0x801D74E4);
             g_charge(3);
             g_set_gpr(3, g_read32(p + 4));
             g_set_gpr(4, 0x7F);
-            g_call(VOICE_PAN_800BD97C);
+            g_call_from(VOICE_PAN_800BD97C, 0x801D74F0);
         }
     } else {
         g_charge(3);
@@ -715,7 +716,7 @@ void SetVoiceLevels_801D744C(void) {
             uint32_t level = scale127(p + 0x1C, frame);
             g_set_gpr(3, voice);
             g_set_gpr(4, level);
-            g_call(VOICE_VOLUME_800BD910);
+            g_call_from(VOICE_VOLUME_800BD910, 0x801D7490);
             g_charge(3);
             if ((int32_t)g_read32(MODE_805D9948) == 2) {
                 g_charge(8);
@@ -731,12 +732,12 @@ void SetVoiceLevels_801D744C(void) {
                 g_set_fpr(0, double_from_bits(bits));
                 g_set_gpr(3, v);
                 g_set_gpr(4, g_read32(frame + 0xC));
-                g_call(VOICE_PAN_800BD97C);
+                g_call_from(VOICE_PAN_800BD97C, 0x801D74BC);
             } else {
                 g_charge(3);
                 g_set_gpr(3, g_read32(p + 4));
                 g_set_gpr(4, 0x7F);
-                g_call(VOICE_PAN_800BD97C);
+                g_call_from(VOICE_PAN_800BD97C, 0x801D74CC);
             }
             g_charge(1);
         }

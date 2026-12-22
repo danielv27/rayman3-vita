@@ -69,10 +69,20 @@ void AccumulateFloat805D9300_8013A0B0(void) {
 // 8013A78C: (p) -> 1 if p is not 0 and bit 0x4 of GetHalf5A(p) (p's halfword at +0x5A)
 // is set, else 0. The halfword is read before p is tested, as in the original (so even
 // for p = 0). What the flag means is not known.
+// Frame 0x10 bytes: the back chain, the return address, r31 saved at +0xC; r31 = p
+// during the call.
 void NonNullAndHalf5ABit4_8013A78C(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(1, sp - 0x10);
+    g_set_gpr(31, p);
     g_charge(6);
     g_call(GET_HALF5A);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     if (p == 0) {
         g_charge(2 + 1 + 6);
         G_RETURN(0);
@@ -89,12 +99,18 @@ void NonNullAndHalf5ABit4_8013A78C(void) {
 // rounding toward zero, and clears the word at +0xA0 of the structure that entry n / 16 of the
 // table at 8050D040 points to (Table8050D040_Get gives the entry's word). The first argument is not read. That n is an id of which
 // 16 share one entry is a guess from the division.
+// Frame 0x10 bytes: the back chain and the return address, no saved register.
 void Table8050D040_ClearA0_8013CDE8(void) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
     g_charge(8);
     int32_t n = (int16_t)(uint16_t)G_ARG(1);
     int32_t index = (int16_t)(n / 16);
     g_set_gpr(3, (uint32_t)index);
     g_call(TABLE_8050D040_GET);
+    g_set_gpr(1, sp);
     g_charge(8);
     g_write32(g_gpr(3) + 0xA0, 0);
     G_RETURN(1);

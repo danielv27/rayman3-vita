@@ -12,9 +12,9 @@
 //
 // Time (docs/NATIVE.md, "A function that calls other functions"): each function's own
 // blocks only, as the generated code charges them; the block with the call is charged
-// before it, and the callee passes its own time. Stack frames and the saved registers
-// (r30, r31) are not reproduced: no temporary in them goes to a callee. Callers named
-// are all direct callers (tools/blocks.py --callers).
+// before it, and the callee passes its own time. Each builds the original's stack frame
+// on every path (docs/NATIVE.md, "The stack frame"). Callers named are all direct
+// callers (tools/blocks.py --callers).
 #include "guest/guest.h"
 #include "native.h"
 
@@ -29,15 +29,38 @@ enum {
     TABLE_80228058 = 0x80228058,            // stored by 800EB93C; not read here
 };
 
+// stwu r1, -size(r1) and the return address at sp + 4, as the prologue writes them;
+// r1 = the frame. Returns the caller's sp.
+static uint32_t enter_frame(uint32_t size) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - size);
+    return sp;
+}
+
+// stw rN to its slot.
+static void save_reg(int n, uint32_t slot) { g_write32(slot, g_gpr(n)); }
+
+// lwz rN from its slot, as the epilogue does.
+static void load_reg(int n, uint32_t slot) { g_set_gpr(n, g_read32(slot)); }
+
 // 800889F4 (p) -> 1 or 0: q = the word at p + 4; 0 when q is null (nothing is called),
 // otherwise 1 when ReadWord_8007E66C (q) returns exactly 1, else 0. Callers: 800882C8
 // (in 800882A8), 8011D4B8 (in 8011D340), 80129BDC and 80129C1C (in 80129B00).
 // Time: 15 for a null q; otherwise 10 before the call, then 10 for 1 and 9 for 0.
+// Frame 0x10: back chain, return address, r31 at +0xC (r31 = 0 during the call), on
+// every path.
 void Word4ReadsOne_800889F4(void) {
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, 0);
     uint32_t q = g_read32(G_ARG(0) + 4);
     if (q == 0) {
         g_charge(15);
         G_RETURN(0);
+        load_reg(31, frame + 0xC);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(10);
@@ -50,17 +73,21 @@ void Word4ReadsOne_800889F4(void) {
         g_charge(9);
         G_RETURN(0);
     }
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
 }
 
 // 8008AE10 (p) -> 1 when the top bit (0x80000000) of GetField04_04_20 (p) is set, else
 // 0. The callee is called with the registers as they come. Callers: 8008065C (in
 // 8008053C), 80083B4C, 80083C50 and 80084250 (in 800832FC), 800863E8 (in 800862F4).
-// Time: 4 before the call, 10 after.
+// Time: 4 before the call, 10 after. Frame 0x10: back chain, return address.
 void Field04_04_20_TopBit_8008AE10(void) {
+    uint32_t sp = enter_frame(0x10);
     g_charge(4);
     g_call(GET_FIELD_04_04_20_8004ED7C);
     g_charge(10);
     G_RETURN((g_gpr(3) & 0x80000000u) != 0 ? 1 : 0);
+    g_set_gpr(1, sp);
 }
 
 // 80090078 (object) -> see below: puts object at the front of the list, unless its
@@ -77,15 +104,25 @@ void Field04_04_20_TopBit_8008AE10(void) {
 // Time: 7 before the first call, 4 after; then 7 when already in the list; otherwise 3,
 // and with a first object 1 before the second call and 5 after, without one 4; then 7
 // and 7.
+// Frame 0x10: back chain, return address, r31 at +0xC and r30 at +8 (r30 = object
+// during the calls, r31 = record during the second), on every path.
 void List_PushFront_80090078(void) {
     uint32_t object = G_ARG(0);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    save_reg(30, frame + 8);
+    g_set_gpr(30, object);
     g_charge(7);
-    g_call(GET_WORD4_8006C4CC);
+    g_call_from(GET_WORD4_8006C4CC, 0x80090090);
     uint32_t record = g_gpr(3);
+    g_set_gpr(31, record);
     g_charge(4);
     if (g_read8(record + 0x196) != 0) {
         g_charge(7);
         G_RETURN(record);
+        load_reg(31, frame + 0xC);
+        load_reg(30, frame + 8);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(3);
@@ -93,7 +130,7 @@ void List_PushFront_80090078(void) {
     if (first != 0) {
         g_charge(1);
         g_set_gpr(3, first);
-        g_call(GET_WORD4_8006C4CC);
+        g_call_from(GET_WORD4_8006C4CC, 0x800900B0);
         g_charge(5);
         g_write32(g_gpr(3) + 0x188, object);
         g_write32(record + 0x184, g_read32(LIST_HEAD_805D8A6C));
@@ -110,6 +147,9 @@ void List_PushFront_80090078(void) {
     uint32_t count = g_read16(LIST_COUNT_805D8A70);
     g_write16(LIST_COUNT_805D8A70, (uint16_t)(count + 1));
     G_RETURN(count);
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
 }
 
 // 8009010C (object) -> its record (GetWord4): makes the byte at +0x194 of the record 1,
@@ -117,8 +157,9 @@ void List_PushFront_80090078(void) {
 // says is not known (Byte195IsOneNot194_80092490 compares it with the byte at +0x195).
 // The only caller, 80092578 (in 80092528), does not read r3 afterwards; declared INT,
 // with r3 as the original leaves it. Time: 4 before the call; after it 8 when the byte
-// is 1 already, 10 when it is stored.
+// is 1 already, 10 when it is stored. Frame 0x10: back chain, return address.
 void Record_SetByte194_8009010C(void) {
+    uint32_t sp = enter_frame(0x10);
     g_charge(4);
     g_call(GET_WORD4_8006C4CC);
     uint32_t record = g_gpr(3);
@@ -128,6 +169,7 @@ void Record_SetByte194_8009010C(void) {
         g_charge(10);
         g_write8(record + 0x194, 1);
     }
+    g_set_gpr(1, sp);
 }
 
 // 80090140 (object) -> see below: takes object out of the list, unless its record says
@@ -148,14 +190,24 @@ void Record_SetByte194_8009010C(void) {
 // next not null 2 before the call and 2 after, next null 4 and, before not null, 2
 // before the call and 1 after; then 3; before not null 2 before the call and 2 after,
 // before null 4 and, next not null, 2 before the call and 1 after; then 7 and 7.
+// Frame 0x10: back chain, return address, r31 at +0xC and r30 at +8, on every path;
+// r30 = record after the first call; r31 during the others = before, 0, next and 0 in
+// the order they are written below. Each call names its site (five calls of one callee).
 void List_Remove_80090140(void) {
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    save_reg(30, frame + 8);
     g_charge(6);
-    g_call(GET_WORD4_8006C4CC);
+    g_call_from(GET_WORD4_8006C4CC, 0x80090154);
     uint32_t record = g_gpr(3);
+    g_set_gpr(30, record);
     g_charge(4);
     if (g_read8(record + 0x196) == 0) {
         g_charge(7);
         G_RETURN(record);
+        load_reg(31, frame + 0xC);
+        load_reg(30, frame + 8);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(3);
@@ -163,8 +215,9 @@ void List_Remove_80090140(void) {
     if (next != 0) {
         g_charge(2);
         uint32_t before = g_read32(record + 0x188);
+        g_set_gpr(31, before);
         g_set_gpr(3, next);
-        g_call(GET_WORD4_8006C4CC);
+        g_call_from(GET_WORD4_8006C4CC, 0x80090178);
         g_charge(2);
         g_write32(g_gpr(3) + 0x188, before);
     } else {
@@ -173,8 +226,9 @@ void List_Remove_80090140(void) {
         g_write32(LIST_TAIL_805D8A68, before);
         if (before != 0) {
             g_charge(2);
+            g_set_gpr(31, 0);
             g_set_gpr(3, before);
-            g_call(GET_WORD4_8006C4CC);
+            g_call_from(GET_WORD4_8006C4CC, 0x80090198);
             g_charge(1);
             g_write32(g_gpr(3) + 0x184, 0);
         }
@@ -184,8 +238,9 @@ void List_Remove_80090140(void) {
     if (before != 0) {
         g_charge(2);
         next = g_read32(record + 0x184);
+        g_set_gpr(31, next);
         g_set_gpr(3, before);
-        g_call(GET_WORD4_8006C4CC);
+        g_call_from(GET_WORD4_8006C4CC, 0x800901B0);
         g_charge(2);
         g_write32(g_gpr(3) + 0x184, next);
     } else {
@@ -194,8 +249,9 @@ void List_Remove_80090140(void) {
         g_write32(LIST_HEAD_805D8A6C, next);
         if (next != 0) {
             g_charge(2);
+            g_set_gpr(31, 0);
             g_set_gpr(3, next);
-            g_call(GET_WORD4_8006C4CC);
+            g_call_from(GET_WORD4_8006C4CC, 0x800901D0);
             g_charge(1);
             g_write32(g_gpr(3) + 0x188, 0);
         }
@@ -207,14 +263,18 @@ void List_Remove_80090140(void) {
     uint32_t count = g_read16(LIST_COUNT_805D8A70);
     g_write16(LIST_COUNT_805D8A70, (uint16_t)(count - 1));
     G_RETURN(count);
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
 }
 
 // 8009020C (object) -> its record (GetWord4): makes the byte at +0x194 of the record 0,
 // storing only when it is not 0 already. The counterpart of 8009010C. The only caller,
 // 80092594 (in 80092528), sets r3 itself afterwards; declared INT, with r3 as the
 // original leaves it. Time: 4 before the call; after it 8 when the byte is 0 already,
-// 10 when it is stored.
+// 10 when it is stored. Frame 0x10: back chain, return address.
 void Record_ClearByte194_8009020C(void) {
+    uint32_t sp = enter_frame(0x10);
     g_charge(4);
     g_call(GET_WORD4_8006C4CC);
     uint32_t record = g_gpr(3);
@@ -224,16 +284,20 @@ void Record_ClearByte194_8009020C(void) {
         g_charge(10);
         g_write8(record + 0x194, 0);
     }
+    g_set_gpr(1, sp);
 }
 
 // 80092394 (object) -> the byte at +0x7C of its record (GetWord4), zero-extended.
 // Beside Word4Field188_80090248 (call_wrappers_r7b.c). Callers: 800356B8 and 80035704
 // (in 80035434), 8010C9C8 (in 8010C8A8). Time: 4 before the call, 6 after.
+// Frame 0x10: back chain, return address.
 void Word4Byte7C_80092394(void) {
+    uint32_t sp = enter_frame(0x10);
     g_charge(4);
     g_call(GET_WORD4_8006C4CC);
     g_charge(6);
     G_RETURN(g_read8(g_gpr(3) + 0x7C));
+    g_set_gpr(1, sp);
 }
 
 // 800EB93C (p) -> p: stores the address 80228058 in the word at p + 0x1C, then calls
@@ -243,8 +307,12 @@ void Word4Byte7C_80092394(void) {
 // set-up that stores the address of its table of functions and sets up a member at +4
 // whose own set-up is empty, by the look of it (a C++ constructor); that reading, and
 // what is at 80228058, is a guess. Time: 10 before the call, 7 after.
+// Frame 0x10: back chain, return address, r31 at +0xC (r31 = p during the call).
 void StoreTable80228058_800EB93C(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, p);
     g_charge(10);
     g_write32(p + 0x1C, TABLE_80228058);
     g_set_gpr(4, 0x80230000u);
@@ -252,4 +320,6 @@ void StoreTable80228058_800EB93C(void) {
     g_call(NOTHING_800EBA74);
     g_charge(7);
     G_RETURN(p);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
 }

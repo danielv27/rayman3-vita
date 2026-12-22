@@ -8,11 +8,13 @@
 //
 // Time (docs/NATIVE.md, "A function that calls other functions"): each function's own
 // blocks only, as the generated code charges them; the block with the call is charged
-// before it, and the callee passes its own time. Registers the original saves are not
-// touched and frames are not made, except where a callee is given an address in the
-// frame: there r1 is lowered by the original's frame size for the call (and put back),
-// and the temporary is read at the original's address. Each callee gets the argument
-// registers the original sets and the others as they stand.
+// before it, and the callee passes its own time. Each function builds the original's
+// stack frame (since round 12): the back chain, the return address at the caller's
+// sp + 4, the registers the original saves in their slots, r1 at the frame and the
+// saved registers holding what the original has in them during each call, all put back
+// before the return (open_frame/close_frame); a temporary in the frame is at the
+// original's address. Each callee gets the argument registers the original sets and
+// the others as they stand.
 #include <math.h>
 #include <string.h>
 
@@ -83,13 +85,42 @@ static double double_from_bits(uint64_t bits) {
 
 // lfs f0 from addr, then fctiwz f0, f0: f0 is left with the loaded single in its second
 // half (lfs sets both, fctiwz rewrites only the first) and the conversion in its first.
-// Returns the integer (the word the original reads back from its 8-byte temporary).
-static uint32_t truncate_single_in_f0(uint32_t addr) {
+// stfd f0 to the 8-byte temporary at temp (big-endian: the high word first); returns
+// the integer, the word the original reads back from temp + 4.
+static uint32_t truncate_single_in_f0(uint32_t addr, uint32_t temp) {
     double value = load_single(addr);
     uint64_t bits = fctiwz_bits(value);
     g_set_fpr_single(0, value);
     g_set_fpr(0, double_from_bits(bits));
-    return (uint32_t)bits;
+    g_write32(temp, (uint32_t)(bits >> 32));
+    g_write32(temp + 4, (uint32_t)bits);
+    return g_read32(temp + 4);
+}
+
+// The original's stack frame: stwu r1, -size (the back chain at sp - size), the return
+// address at sp + 4, and rFIRST..r31 stored from frame + at up (first 32: none saved).
+typedef struct {
+    uint32_t sp, frame, at;
+    int first;
+} Frame;
+
+static void open_frame(Frame *f, uint32_t size, int first, uint32_t at) {
+    f->sp = g_gpr(1);
+    f->frame = f->sp - size;
+    f->at = at;
+    f->first = first;
+    g_write32(f->frame, f->sp);
+    g_write32(f->sp + 4, g_lr());
+    for (int r = first; r < 32; r++)
+        g_write32(f->frame + at + 4 * (uint32_t)(r - first), g_gpr(r));
+    g_set_gpr(1, f->frame);
+}
+
+// The epilogue: the saved registers loaded back from their slots, r1 put back.
+static void close_frame(const Frame *f) {
+    for (int r = f->first; r < 32; r++)
+        g_set_gpr(r, g_read32(f->frame + f->at + 4 * (uint32_t)(r - f->first)));
+    g_set_gpr(1, f->sp);
 }
 
 // 800EF3B4 (context, node, out) -> node: with kind = the signed word at node - 0xC,
@@ -97,11 +128,16 @@ static uint32_t truncate_single_in_f0(uint32_t addr) {
 // any other; the word at out = 8018F81C (v) (r4 = node and r5 = out as they came), a
 // 0 or 1. The type word at out + 0xC is not written. Callers: none direct. Time: 11;
 // kind 0xB0: 1; others: 1, and for kinds below 0xB0 2, then 2 for 0xAF or 1 below it;
-// then 1 before the call; 9 after.
-// NOT LISTED in natives.def: a function it calls can switch threads (8018F81C; tools/g_call_check.py), which g_call does not allow.
+// then 1 before the call; 9 after. Frame: 0x10 bytes, r31 at +0xC and r30 at +8
+// holding out and node during the call. 8018F81C can switch threads
+// (tools/g_call_check.py).
 void HandlerTestWordByKind_800EF3B4(void) {
     uint32_t node = G_ARG(1), out = G_ARG(2);
+    Frame f;
     g_charge(11);
+    open_frame(&f, 0x10, 30, 8);
+    g_set_gpr(31, out);
+    g_set_gpr(30, node);
     int32_t kind = (int32_t)g_read32(node - 0xC);
     uint32_t v = 0;
     if (kind == 0xB0) {
@@ -125,6 +161,7 @@ void HandlerTestWordByKind_800EF3B4(void) {
     g_charge(9);
     g_write32(out, g_gpr(3));
     G_RETURN(node);
+    close_frame(&f);
 }
 
 // 8010484C (context, node, out) -> the node after two arguments: m = the word at
@@ -135,26 +172,31 @@ void HandlerTestWordByKind_800EF3B4(void) {
 // taken unsigned, either way round) >= y unsigned, else 0, by the original's
 // branch-free sum ((d | ~y) - ((d - y) >> 1)) >> 31. That m is a time or counter and
 // this asks "has y passed since x" is a guess. The type word at out + 0xC is not
-// written. r3 is left at the second call's result. The original saves r28-r31 in its
-// frame. Callers: none direct. Time: 14 before the first call, 5 before the second;
-// 5, and 1 more when m >= x unsigned; 15.
-// NOT LISTED in natives.def: a function it calls calls through a pointer, so a thread switch cannot be ruled out (80136234; tools/g_call_check.py), which g_call does not allow.
+// written. r3 is left at the second call's result. Callers: none direct. Time: 14
+// before the first call, 5 before the second; 5, and 1 more when m >= x unsigned; 15.
+// Frame: 0x30 bytes, r28-r31 at +0x20 up holding context, out, x (from the second call
+// on) and m during the calls, the temporary at +8. 80136234 calls through a pointer
+// (tools/g_call_check.py).
 void HandlerElapsedAtLeast_8010484C(void) {
     uint32_t context = G_ARG(0), out = G_ARG(2);
+    Frame f;
     g_charge(14);
+    open_frame(&f, 0x30, 28, 0x20);
+    uint32_t temp = f.frame + 8;
+    g_set_gpr(29, out);
+    g_set_gpr(28, context);
     uint32_t m = g_read32(RECORD_803E7C0C + 0x6C);
-    uint32_t sp = g_gpr(1), frame = sp - 0x30, temp = frame + 8;
-    g_set_gpr(1, frame);
+    g_set_gpr(31, m);
     g_set_gpr(5, temp);
     g_set_gpr(6, 0x803E0000u);
     g_call(EVAL_ARG_80136234);
     g_charge(5);
     uint32_t x = g_read32(temp);
+    g_set_gpr(30, x);
     g_set_gpr(4, g_gpr(3));
     g_set_gpr(3, context);
     g_set_gpr(5, temp);
     g_call(EVAL_ARG_80136234);
-    g_set_gpr(1, sp);
     g_charge(5);
     uint32_t diff = m - x;
     uint32_t d = 0u - diff;
@@ -166,6 +208,7 @@ void HandlerElapsedAtLeast_8010484C(void) {
     g_charge(15);
     uint32_t bit = ((d | ~y) - ((d - y) >> 1)) >> 31;
     g_write32(out, bit);
+    close_frame(&f);
 }
 
 // 801066B0 (context, node, out) -> node: h = HandlerTableA_Byte4_80106A80 (the word at
@@ -180,12 +223,18 @@ void HandlerElapsedAtLeast_8010484C(void) {
 // not written. The original saves r29-r31 in its frame. Callers: none direct. Time:
 // 11 before the first call, 3 before the second, 1 before each of the next two; 3;
 // equal: 3; else 2 before 8006C4CC, 3; r 0: done; else 2 before 80097394, 2; bits set:
-// 2 before 80105754, 3; not set: 2; then 9 on every path.
+// 2 before 80105754, 3; not set: 2; then 9 on every path. Frame: 0x20 bytes, r29-r31
+// at +0x14, +0x18, +0x1C holding node, out and context during the calls (r31 holds r
+// once it is read), the temporary at +8.
 void HandlerFlagOfPending_801066B0(void) {
     uint32_t context = G_ARG(0), node = G_ARG(1), out = G_ARG(2);
+    Frame f;
     g_charge(11);
-    uint32_t sp = g_gpr(1), frame = sp - 0x20, temp = frame + 8;
-    g_set_gpr(1, frame);
+    open_frame(&f, 0x20, 29, 0x14);
+    uint32_t temp = f.frame + 8;
+    g_set_gpr(31, context);
+    g_set_gpr(30, out);
+    g_set_gpr(29, node);
     g_set_gpr(3, g_read32(node - 0xC));
     g_call(HANDLER_TABLE_A_BYTE4_80106A80);
     g_charge(3);
@@ -207,6 +256,7 @@ void HandlerFlagOfPending_801066B0(void) {
         g_call(GET_WORD4_8006C4CC);
         g_charge(3);
         uint32_t r = g_read32(g_gpr(3) + 4);
+        g_set_gpr(31, r);
         if (r != 0) {
             g_charge(2);
             g_set_gpr(3, r);
@@ -224,7 +274,7 @@ void HandlerFlagOfPending_801066B0(void) {
             }
         }
     }
-    g_set_gpr(1, sp);
+    close_frame(&f);
     g_charge(9);
     G_RETURN(node);
 }
@@ -233,15 +283,20 @@ void HandlerFlagOfPending_801066B0(void) {
 // byte at 805D9260, zero-extended) (r4 = out as it came), then the word at out + 0xC =
 // 6. (Its second argument is out where the others take node; a guess that it is a
 // handler of another shape.) Callers: none direct. Time: 7 before the call, 10 after.
+// Frame: 0x10 bytes, r31 at +0xC holding out during the call.
 void HandlerWord2F4OfByte805D9260_80107404(void) {
     uint32_t out = G_ARG(1);
+    Frame f;
     g_charge(7);
+    open_frame(&f, 0x10, 31, 0xC);
+    g_set_gpr(31, out);
     g_set_gpr(3, g_read8(BYTE_805D9260));
     g_call(RECORD252_GET_WORD2F4_80074AC4);
     g_charge(10);
     g_write32(out, g_gpr(3));
     g_write32(out + 0xC, 6);
     G_RETURN(1);
+    close_frame(&f);
 }
 
 // 80108C08 (context, node, out) -> the node after the argument: next = 80136234
@@ -253,12 +308,18 @@ void HandlerWord2F4OfByte805D9260_80107404(void) {
 // after (three words, a vector: a guess; p a record holding a position). No float
 // register is changed but on the 0 path. Callers: none direct. Time: 7 before the
 // call; 4; p 0: 6; else 3, then 3 before 801394FC and 3 after, or 9 for the copy; 8.
+// Frame: 0x10 bytes, r31 at +0xC holding out during the calls and r30 at +8 holding
+// next during the second. 80136234 calls through a pointer (tools/g_call_check.py).
 void HandlerVectorOfArg_80108C08(void) {
     uint32_t out = G_ARG(2);
+    Frame f;
     g_charge(7);
+    open_frame(&f, 0x10, 30, 8);
+    g_set_gpr(31, out);
     g_call(EVAL_ARG_80136234);
     g_charge(4);
     uint32_t next = g_gpr(3);
+    g_set_gpr(30, next);
     uint32_t p = g_read32(out);
     if (p == 0) {
         g_charge(6);
@@ -287,6 +348,7 @@ void HandlerVectorOfArg_80108C08(void) {
     }
     g_charge(8);
     G_RETURN(next);
+    close_frame(&f);
 }
 
 // 8010918C (context, node, v) -> the node after its arguments. kind = the signed word
@@ -298,27 +360,36 @@ void HandlerVectorOfArg_80108C08(void) {
 // v = x. Then the word at v + 0xC = 6. That 0x16 makes an integer of a value and 0x17
 // a random integer between two is a guess from the callee's name. Float registers: f0
 // is left by the last truncation, if any, as truncate_single_in_f0 says (set when it
-// happens: a later call may change it again); no other. The original writes the
-// conversion to an 8-byte temporary in its frame (r1 - 0x30 + 8) and saves r27-r31
-// there (stmw); neither is reproduced. Callers: none direct. Time: 18 before the
-// first call (stmw 11), 4; 5 for a float or 1; 3; kind 0x17: 4 before the call, 6, 5
-// for a float or 1, 1 before 8008E9EC and 1 after, 4; above 0x17: 1 and 5; 0x16: 1, 2
-// and 4; below 0x16: 1, 2, 1 and 5; then 16 (lmw 11).
+// happens: a later call may change it again); no other. Callers: none direct. Time: 18
+// before the first call (stmw 11), 4; 5 for a float or 1; 3; kind 0x17: 4 before the
+// call, 6, 5 for a float or 1, 1 before 8008E9EC and 1 after, 4; above 0x17: 1 and 5;
+// 0x16: 1, 2 and 4; below 0x16: 1, 2, 1 and 5; then 16 (lmw 11). Frame: 0x30 bytes,
+// r27-r31 at +0x1C up (stmw) holding context, next, v, kind and x during the calls (r28
+// and r31 as they came during the first), each conversion's 8 bytes at +8 (stfd).
+// 80136234 calls through a pointer (tools/g_call_check.py).
 void HandlerIntOrRandom_8010918C(void) {
     uint32_t context = G_ARG(0), node = G_ARG(1), v = G_ARG(2);
+    Frame f;
     g_charge(18);
+    open_frame(&f, 0x30, 27, 0x1C);
+    uint32_t temp = f.frame + 8;
+    g_set_gpr(27, context);
+    g_set_gpr(29, v);
     int32_t kind = (int32_t)g_read32(node - 0xC);
+    g_set_gpr(30, (uint32_t)kind);
     g_call(EVAL_ARG_80136234);
     g_charge(4);
     uint32_t next = g_gpr(3);
+    g_set_gpr(28, next);
     uint32_t x;
     if ((int32_t)g_read32(v + 0xC) == 8) {
         g_charge(5);
-        x = truncate_single_in_f0(v);
+        x = truncate_single_in_f0(v, temp);
     } else {
         g_charge(1);
         x = g_read32(v);
     }
+    g_set_gpr(31, x);
     g_charge(3);
     g_set_gpr(3, x);
     if (kind == 0x17) {
@@ -329,10 +400,11 @@ void HandlerIntOrRandom_8010918C(void) {
         g_call(EVAL_ARG_80136234);
         g_charge(6);
         next = g_gpr(3);
+        g_set_gpr(28, next);
         uint32_t y;
         if ((int32_t)g_read32(v + 0xC) == 8) {
             g_charge(5);
-            y = truncate_single_in_f0(v);
+            y = truncate_single_in_f0(v, temp);
         } else {
             g_charge(1);
             y = g_read32(v);
@@ -360,16 +432,22 @@ void HandlerIntOrRandom_8010918C(void) {
     }
     g_charge(16);
     G_RETURN(next);
+    close_frame(&f);
 }
 
 // 8010B8B8 (context, node, out) -> node: k = Kind2Field4_20_Word0OrZero_8004E08C (the
 // word at 803E7C0C + 0x610) (r4 = node and r5 = out as they came); o = GetWord4_
 // 8006C4CC (k); the word at out = the word at o + 0x198, then the word at out + 0xC =
 // 6. (r4 is left at that word, as in the original; a scratch register.) Callers: none
-// direct. Time: 11 before the first call, 1 before the second, 12 after.
+// direct. Time: 11 before the first call, 1 before the second, 12 after. Frame: 0x10
+// bytes, r31 at +0xC and r30 at +8 holding out and node during the calls.
 void HandlerWord198_8010B8B8(void) {
     uint32_t node = G_ARG(1), out = G_ARG(2);
+    Frame f;
     g_charge(11);
+    open_frame(&f, 0x10, 30, 8);
+    g_set_gpr(31, out);
+    g_set_gpr(30, node);
     g_set_gpr(3, g_read32(RECORD_803E7C0C + 0x610));
     g_call(KIND2_FIELD4_20_WORD0_OR_ZERO_8004E08C);
     g_charge(1);
@@ -380,4 +458,5 @@ void HandlerWord198_8010B8B8(void) {
     g_write32(out + 0xC, 6);
     g_set_gpr(4, w);
     G_RETURN(node);
+    close_frame(&f);
 }

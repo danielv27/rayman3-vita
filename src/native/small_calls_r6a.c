@@ -3,9 +3,10 @@
 // what is said of each.
 //
 // Time: each block as the generated code charges it; the block with a `bl` is charged
-// before the call, and the callee passes its own time. Stack frames are not reproduced
-// (below the caller's stack pointer); 8008B258 and 8008B2FC keep their marker in theirs,
-// but pass its address to no one.
+// before the call, and the callee passes its own time. 800546A8 and 8008ACEC build the
+// original's stack frame around their call (docs/NATIVE.md, "The stack frame"); the
+// others' frames are not reproduced (below the caller's stack pointer); 8008B258 and
+// 8008B2FC keep their marker in theirs, but pass its address to no one.
 #include "guest/guest.h"
 #include "native.h"
 
@@ -24,24 +25,36 @@ enum {
 // +0x44 = 805D86A4 (in that order), then Nothing_80147FCC (obj), whose r3 is returned as
 // it comes (declared INT so the test compares it; neither caller seen reading it).
 // Time: 12 before the call, 5 after. Callers (all direct): 80094E90, 800C8FA0.
+// Frame 0x10: the back chain and the return address, written before the four stores.
 void SetFields38To44_800546A8(void) {
     uint32_t obj = G_ARG(0);
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
     g_write32(obj + 0x38, g_read32(0x805D86B0));
     g_write32(obj + 0x40, g_read32(0x805D86AC));
     g_write32(obj + 0x3C, g_read32(0x805D86A8));
     g_write32(obj + 0x44, g_read32(0x805D86A4));
     g_charge(12);
     g_call(NOTHING_80147FCC);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
 // 8008ACEC (obj, v): Transform_AddTranslation_80076780 (obj + 0xCC, v), r4 as given; its
 // r3 is returned as it comes (declared INT). So obj holds a transform record at +0xCC.
 // Time: 5 before the call, 5 after. Callers (all direct): 8007ECEC, 8007F044.
+// Frame 0x10: the back chain and the return address.
 void AddTranslationAtCC_8008ACEC(void) {
     g_charge(5);
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
     g_set_gpr(3, G_ARG(0) + 0xCC);
     g_call(TRANSFORM_ADD_TRANSLATION_80076780);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 

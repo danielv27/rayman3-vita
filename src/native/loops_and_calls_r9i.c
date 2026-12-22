@@ -6,8 +6,10 @@
 // records are is not known unless a comment says so.
 //
 // Callers named are every direct `bl` site in the binary (tools/blocks.py --callers).
-// The stack frames and the saved r30/r31 are not reproduced: no temporary in a frame
-// goes to a callee (docs/NATIVE.md). Time: each block as the generated code charges it;
+// The three that call others build the original's stack frame around their calls (since
+// round 12; docs/NATIVE.md, "The stack frame"): the back chain and the return address on
+// every path, r30/r31 saved in their slots and holding the original's values during the
+// calls, r1 lowered to the frame for the calls. Time: each block as the generated code charges it;
 // a block with a `bl` is charged before the call and the callee passes its own time.
 // Where the generated code moves a loop into a helper (loop_XXXXXXXX), each pass is
 // charged as the helper charges it.
@@ -41,14 +43,28 @@ enum {
 // left as the last call leaves it; both callers (80056D00 in 80056CF4, 80056D2C in
 // 80056D18) call 80056C84 next, which does not read r3. Time: 7, then 3 before and 4
 // after each call, then 7.
+// Frame 0x10 bytes: r31 saved at +0xC, r30 at +8; during call i, r31 = i * 0x54 and
+// r30 = i.
 void InitTransforms_80056C04(void) {
+    uint32_t sp = g_gpr(1), frame = sp - 0x10;
+    uint32_t saved31 = g_gpr(31), saved30 = g_gpr(30);
     g_charge(7);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0xC, saved31);
+    g_write32(frame + 8, saved30);
+    g_set_gpr(1, frame);
     for (uint32_t i = 0; i < POOL_SIZE; i++) {
         g_charge(3);
+        g_set_gpr(31, i * TRANSFORM_SIZE);
+        g_set_gpr(30, i);
         g_set_gpr(3, g_read32(TRANSFORMS_805D86DC) + i * TRANSFORM_SIZE);
         g_call(TRANSFORM_INIT_80075648);
         g_charge(4);
     }
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(1, sp);
     g_charge(7);
 }
 
@@ -86,16 +102,25 @@ void ResetRecordPool_80056C84(void) {
 // 8006FA48 (in 8006FA24). Time: 6, then 1 + 6 when record is 0; else 1 before the call
 // and 2 after, then 1 + 6 when the flag is clear; else 8, and for each entry looked at
 // 2 + 3, then 2 + 6 when it is the record or 2 to go on; 2 + 1 + 6 when the list ends.
+// Frame 0x10 bytes: r31 saved at +0xC (on every path) and = record during the call.
 void RecordListed_8006F944(void) {
     uint32_t record = G_ARG(0);
+    uint32_t sp = g_gpr(1), frame = sp - 0x10, saved31 = g_gpr(31);
     g_charge(6);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0xC, saved31);
     if (record == 0) {
         g_charge(1 + 6);
         G_RETURN(0);
         return;
     }
     g_charge(1);
+    g_set_gpr(31, record);
+    g_set_gpr(1, frame);
     g_call(BYTE805D89C8_IS_SET_8006F708);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(2);
     if ((int16_t)g_gpr(3) == 0) {
         g_charge(1 + 6);
@@ -187,8 +212,17 @@ void ClearField18Of804A8F5C_800C89E0(void) {
 // That e + 4 is a transform like Transform_Init's is a guess from the 84 bytes. Time:
 // 9; for each entry 3 for the test, 2 before the first call, 3 before the second, 4
 // before the third, 2 after it; 3 for the last test, 7.
+// Frame 0x10 bytes: r31 saved at +0xC, r30 at +8; during the calls for entry i,
+// r31 = its address and r30 = i.
 void CopyEntryTransforms_800EE49C(void) {
+    uint32_t sp = g_gpr(1), frame = sp - 0x10;
+    uint32_t saved31 = g_gpr(31), saved30 = g_gpr(30);
     g_charge(9);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0xC, saved31);
+    g_write32(frame + 8, saved30);
+    g_set_gpr(1, frame);
     g_set_gpr(3, 0x804E0000u);
     uint32_t e = ENTRIES_804E66E8;
     for (uint32_t i = 0;; i++, e += 0x60) {
@@ -196,6 +230,8 @@ void CopyEntryTransforms_800EE49C(void) {
         if (!(i < g_read32(ENTRY_COUNT_805D9190)))
             break;
         g_charge(2);
+        g_set_gpr(31, e);
+        g_set_gpr(30, i);
         g_set_gpr(3, g_read32(e));
         g_call(GET_WORD4_8006C4CC);
         g_charge(3);
@@ -209,5 +245,8 @@ void CopyEntryTransforms_800EE49C(void) {
         g_call(RECORD84_COPY_800787DC);
         g_charge(2);
     }
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(1, sp);
     g_charge(7);
 }

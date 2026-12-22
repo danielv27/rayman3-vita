@@ -120,6 +120,34 @@ void Field4_14_Byte42Bit10_8004A044(void) {
     G_RETURN(g_read8(q + 0x42) & 0x10);
 }
 
+// The frame of 8004B0D8 and 8004B264 (size 0x20 and 0x40): the back chain at
+// sp - size, the return address at sp + 4, r31 saved at frame + size - 4 and set to 0,
+// r30 saved at frame + size - 8 and set to out; r1 = the frame.
+typedef struct {
+    uint32_t sp, frame, saved30, saved31;
+} Frame;
+
+static void open_frame(Frame *f, uint32_t size, uint32_t out) {
+    f->sp = g_gpr(1);
+    f->frame = f->sp - size;
+    f->saved31 = g_gpr(31);
+    f->saved30 = g_gpr(30);
+    g_write32(f->frame, f->sp);
+    g_write32(f->sp + 4, g_lr());
+    g_write32(f->frame + size - 4, f->saved31);
+    g_set_gpr(31, 0);
+    g_write32(f->frame + size - 8, f->saved30);
+    g_set_gpr(30, out);
+    g_set_gpr(1, f->frame);
+}
+
+// r31, r30 and r1 back as they came.
+static void close_frame(const Frame *f) {
+    g_set_gpr(31, f->saved31);
+    g_set_gpr(30, f->saved30);
+    g_set_gpr(1, f->sp);
+}
+
 // 8004B0D8 (id, out) -> 1 if found, else 0: with out not 0, looks id up
 // (IdList803F2CC0_Find, r3 and r4 passed as they came), takes the word at +4 of the
 // entry through GetField0COrZero (8004ED44), and if that is not 0 copies the three
@@ -131,11 +159,16 @@ void Field4_14_Byte42Bit10_8004A044(void) {
 // Time: 8 to enter, 8 to return; 1 before the lookup, 2 after; 2 before the second
 // call, 2 after; 14 for the copy. 16 with out 0, 19 when the lookup fails, 23 when the
 // second call gives 0, 37 found.
+// Frame 0x20 (open_frame): r31 at frame + 0x1C, r30 at + 0x18; the copy goes through
+// frame + 8, + 0xC, + 0x10, written in that order before out.
 void IdLookupVec34_8004B0D8(void) {
     uint32_t out = G_ARG(1);
+    Frame f;
     g_charge(8);
+    open_frame(&f, 0x20, out);
     if (out == 0) {
         g_charge(8);
+        close_frame(&f);
         G_RETURN(0);
         return;
     }
@@ -144,6 +177,7 @@ void IdLookupVec34_8004B0D8(void) {
     g_charge(2);
     if (g_gpr(3) == 0) {
         g_charge(8);
+        close_frame(&f);
         G_RETURN(0);
         return;
     }
@@ -154,6 +188,7 @@ void IdLookupVec34_8004B0D8(void) {
     uint32_t q = g_gpr(3);
     if (q == 0) {
         g_charge(8);
+        close_frame(&f);
         G_RETURN(0);
         return;
     }
@@ -162,6 +197,10 @@ void IdLookupVec34_8004B0D8(void) {
     uint32_t a = g_read32(src + 0x34);
     uint32_t b = g_read32(src + 0x38);
     uint32_t c = g_read32(src + 0x3C);
+    g_write32(f.frame + 8, a);
+    g_write32(f.frame + 0xC, b);
+    g_write32(f.frame + 0x10, c);
+    close_frame(&f);
     g_write32(out + 0, a);
     g_write32(out + 4, b);
     g_write32(out + 8, c);
@@ -200,11 +239,18 @@ static uint32_t float_bits(float f) {
 // call; 4 for the test of +8; 1 and 2 around GetField00; 3 for the test of the word at
 // +0, then 38 (the `fdivs` counts 17) or 6; then 6 + 6 + 13. 16 with out 0, 19, 23, 27
 // and 30 when a step gives 0, 96 for the scaled vector, 64 for the copied one.
+// Frame 0x40 (open_frame): r31 at frame + 0x3C, r30 at + 0x38. The scaled path writes
+// the integer-to-float conversion's two words at frame + 0x30 (0x43300000) and + 0x34
+// (n); both paths then write the vector at frame + 0x20, 0 three times at + 8, the
+// vector at + 8 and at + 0x14, in that order, then out.
 void IdLookupScaledVec_8004B264(void) {
     uint32_t out = G_ARG(1);
+    Frame f;
     g_charge(8);
+    open_frame(&f, 0x40, out);
     if (out == 0) {
         g_charge(8);
+        close_frame(&f);
         G_RETURN(0);
         return;
     }
@@ -213,6 +259,7 @@ void IdLookupScaledVec_8004B264(void) {
     g_charge(2);
     if (g_gpr(3) == 0) {
         g_charge(8);
+        close_frame(&f);
         G_RETURN(0);
         return;
     }
@@ -222,6 +269,7 @@ void IdLookupScaledVec_8004B264(void) {
     g_charge(2);
     if (g_gpr(3) == 0) {
         g_charge(8);
+        close_frame(&f);
         G_RETURN(0);
         return;
     }
@@ -229,6 +277,7 @@ void IdLookupScaledVec_8004B264(void) {
     uint32_t r = g_read32(g_read32(g_gpr(3) + 4) + 8);
     if (r == 0) {
         g_charge(8);
+        close_frame(&f);
         G_RETURN(0);
         return;
     }
@@ -239,6 +288,7 @@ void IdLookupScaledVec_8004B264(void) {
     uint32_t obj = g_gpr(3);
     if (obj == 0) {
         g_charge(8);
+        close_frame(&f);
         G_RETURN(0);
         return;
     }
@@ -248,6 +298,8 @@ void IdLookupScaledVec_8004B264(void) {
         g_charge(38);
         uint32_t s = g_read32(obj + 0x148);
         uint32_t n = g_read32(BIG_STRUCT + 0xB4);
+        g_write32(f.frame + 0x30, 0x43300000u);
+        g_write32(f.frame + 0x34, n);
         float factor = g_single(1000.0 / (float)n);
         v0 = float_bits(g_single((double)bits_float(g_read32(s + 0xF8)) * factor));
         v1 = float_bits(g_single((double)bits_float(g_read32(s + 0xFC)) * factor));
@@ -259,6 +311,15 @@ void IdLookupScaledVec_8004B264(void) {
         v2 = g_read32(obj + 0x44);
     }
     g_charge(6 + 6 + 13 + 8);
+    static const uint32_t vec_at[3] = {0x20, 8, 0x14};
+    for (int k = 0; k < 3; k++) {
+        g_write32(f.frame + vec_at[k] + 0, v0);
+        g_write32(f.frame + vec_at[k] + 4, v1);
+        g_write32(f.frame + vec_at[k] + 8, v2);
+        if (k == 0)
+            for (int z = 0; z < 3; z++) g_write32(f.frame + 8, 0);
+    }
+    close_frame(&f);
     g_write32(out + 0, v0);
     g_write32(out + 4, v1);
     g_write32(out + 8, v2);

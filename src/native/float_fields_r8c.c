@@ -12,9 +12,9 @@
 // that runs later may read the others). Each function's comment says which.
 //
 // Time: each block as the generated code charges it (tools/blocks.py); the block with
-// a `bl` is charged before the call, and the callee passes its own time. Stack frames
-// are not reproduced, except that 8007568C lowers the stack pointer by its frame for
-// its call (see there). Callers named are the functions holding every direct `bl` site
+// a `bl` is charged before the call, and the callee passes its own time. The one
+// function here that calls another, 8007568C, builds the original's stack frame on
+// every path (docs/NATIVE.md, "The stack frame"). Callers named are the functions holding every direct `bl` site
 // in the binary (tools/blocks.py --callers).
 #include <string.h>
 
@@ -89,8 +89,9 @@ void GetEntryFloat2EC_80074A54(void) {
 // translation, scale and full matrix, by what is done). Each component is read, worked
 // out and stored before the next is read, so out may overlap in or transform as in the
 // original.
-// For kinds 5 to 8 the stack pointer is lowered by this function's frame (0x10) for the
-// call, as in the original: when out is in, the callee copies the point to a temporary
+// Frame 0x10 on every path, as the original's: back chain and return address, r1 at the
+// frame until the end. So for kinds 5 to 8 the callee's frame is below it, as in the
+// original: when out is in, the callee copies the point to a temporary
 // in its own frame, and the address of that temporary is what comes back in r3. (So the
 // result is of no use to a caller then; it is returned as the original returns it.)
 // Float registers: kind 2 and kinds 3, 4 leave f1 = the single at transform + 0x3C as
@@ -101,6 +102,10 @@ void GetEntryFloat2EC_80074A54(void) {
 // 82 direct call sites, the first 80028B8C.
 void Vec3_ThroughTransformByKind_8007568C(void) {
     uint32_t out = G_ARG(0), transform = G_ARG(1), in = G_ARG(2);
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
     int32_t kind = (int32_t)g_read32(transform);
     if (kind == 2) {
         g_charge(24);
@@ -127,11 +132,8 @@ void Vec3_ThroughTransformByKind_8007568C(void) {
         g_charge(14);
     } else if (kind >= 5) {
         g_charge(13);
-        uint32_t sp = g_gpr(1);
         g_set_gpr(4, transform + 4);
-        g_set_gpr(1, sp - 0x10);  // this function's frame: the callee's goes below it
         g_call(VEC3_TIMES_MATRIX_SAFE_80077764);
-        g_set_gpr(1, sp);
         g_charge(5);
     } else {
         g_charge(42);
@@ -149,6 +151,7 @@ void Vec3_ThroughTransformByKind_8007568C(void) {
         g_set_fpr_single(1, offset);
         g_set_fpr_single(0, (double)sum);
     }
+    g_set_gpr(1, sp);
 }
 
 // 8007FBB8 (p, a, b, c): unless bit 0x80 of the word at p + 0xC is set (then nothing is

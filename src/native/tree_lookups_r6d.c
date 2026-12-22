@@ -6,10 +6,13 @@
 //
 // Time (docs/NATIVE.md, "A function that calls other functions"): each function's own
 // blocks, as the generated code charges them; the block with a call is charged before
-// it, the callee passes its own time. `stmw`/`lmw` count 11. Stack frames and saved
-// registers are not reproduced, except the key 801988EC parks in its frame and passes
-// by address: it is written at the original's place, and r1 is set to that frame for
-// the calls.
+// it, the callee passes its own time. `stmw`/`lmw` count 11. 801988EC and 8019A884
+// build the original's stack frame (docs/NATIVE.md, "The stack frame"), described at
+// each: back chain, return address, saved registers in their slots and holding the
+// original's values during the calls, the words the original keeps in the frame (the
+// key 801988EC passes by address; the node or header both choose through the frame);
+// r1 at the frame during the calls. The calls are named by their sites (those in the
+// walk are made more than once).
 #include "guest/guest.h"
 #include "native.h"
 
@@ -41,32 +44,50 @@ enum {
 // last sentinel test; then 7, and when the remembered node is not the header 4 and 1
 // more when key is not below its key; then 2, 3 when the header is chosen or 1 when the
 // node is, 4, 2 for 0 or 1 for the read, and 9.
+// Frame 0x30: the back chain, the return address, r31-r28 saved at frame + 0x2C down to
+// + 0x20, key at + 8. r31 = obj during all calls; r28 = the root from the second call
+// on, then the node; r29 = the remembered node and r30 = the sentinel in the walk. After
+// the walk the remembered node is written at + 0xC and, when the header is chosen, the
+// header at + 0x10 (the result is read through one or the other).
 void TreeFindValue_801988EC(void) {
     uint32_t obj = G_ARG(0), key = G_ARG(1);
     uint32_t sp = g_gpr(1), frame = sp - 0x30, key_at = frame + 8;
+    uint32_t saved[4];
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    for (int r = 31; r >= 28; r--) {
+        saved[r - 28] = g_gpr(r);
+        g_write32(frame + 0x20 + 4 * (uint32_t)(r - 28), saved[r - 28]);
+    }
+    g_set_gpr(31, obj);
     g_set_gpr(1, frame);
     g_charge(11);
     g_write32(key_at, key);
     g_set_gpr(3, obj + 4);
-    g_call(READ_WORD_PLUS_4_801988E0);
+    g_call_from(READ_WORD_PLUS_4_801988E0, 0x80198914);
     uint32_t node = g_read32(g_gpr(3));
+    g_set_gpr(28, node);
     g_charge(3);
     g_set_gpr(3, obj + 4);
-    g_call(READ_WORD_80197C10);
+    g_call_from(READ_WORD_80197C10, 0x80198920);
     uint32_t found = g_gpr(3);
+    g_set_gpr(29, found);
+    g_set_gpr(30, SENTINEL);
     g_charge(4);
     for (;;) {
         g_charge(2);
         if (node == SENTINEL)
             break;
         g_charge(2);
+        g_set_gpr(28, node);
+        g_set_gpr(29, found);
         g_set_gpr(3, node);
-        g_call(ADDRESS_PLUS_10_801988D8);
+        g_call_from(ADDRESS_PLUS_10_801988D8, 0x80198938);
         g_charge(4);
         g_set_gpr(4, g_gpr(3));
         g_set_gpr(3, obj + 0x11);
         g_set_gpr(5, key_at);
-        g_call(WORD_LESS_801988BC);
+        g_call_from(WORD_LESS_801988BC, 0x80198948);
         g_charge(2);
         if ((g_gpr(3) & 0xFF) != 0) {
             g_charge(2);
@@ -77,8 +98,11 @@ void TreeFindValue_801988EC(void) {
             node = g_read32(node + 0);
         }
     }
+    for (int r = 28; r <= 31; r++)
+        g_set_gpr(r, saved[r - 28]);
     g_set_gpr(1, sp);
     unsigned charge = 7;
+    g_write32(frame + 0xC, found);
     uint32_t header = g_read32(obj + 4);
     bool use_header = true;
     if (found != header) {
@@ -93,6 +117,7 @@ void TreeFindValue_801988EC(void) {
     uint32_t r;
     if (use_header) {
         charge += 3;
+        g_write32(frame + 0x10, header);
         r = header;
     } else {
         charge += 1;
@@ -199,29 +224,50 @@ void TreeCollectPairs_8019A7C0(void) {
 // last sentinel test; then 7, and when the remembered node is not the header 4 and 7
 // when the first words are equal or 4 when they differ; then 2, 3 when the header is
 // chosen or 1 when the node is, 4, 2 for 0 or 2 for the reads, and 16.
+// Frame 0x30: the back chain, the return address, r27-r31 saved at frame + 0x1C (stmw).
+// r31 = obj and r27 = key during all calls; r28 = the root from the second call on, then
+// the node; r29 = the remembered node and r30 = the sentinel in the walk. After the walk
+// the remembered node is written at + 8 and, when the header is chosen, the header at
+// + 0xC (the result is read through one or the other).
 void TreeFindPairValue_8019A884(void) {
     uint32_t obj = G_ARG(0), key = G_ARG(1);
     g_charge(18);
+    uint32_t sp = g_gpr(1), frame = sp - 0x30;
+    uint32_t saved[5];
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    for (int r = 27; r <= 31; r++) {
+        saved[r - 27] = g_gpr(r);
+        g_write32(frame + 0x1C + 4 * (uint32_t)(r - 27), saved[r - 27]);
+    }
+    g_set_gpr(31, obj);
+    g_set_gpr(27, key);
+    g_set_gpr(1, frame);
     g_set_gpr(3, obj + 0x10);
-    g_call(READ_WORD_PLUS_4_8019A070);
+    g_call_from(READ_WORD_PLUS_4_8019A070, 0x8019A8A0);
     uint32_t node = g_read32(g_gpr(3));
+    g_set_gpr(28, node);
     g_charge(3);
     g_set_gpr(3, obj + 0x10);
-    g_call(READ_WORD_8019A068);
+    g_call_from(READ_WORD_8019A068, 0x8019A8AC);
     uint32_t found = g_gpr(3);
+    g_set_gpr(29, found);
+    g_set_gpr(30, SENTINEL);
     g_charge(4);
     for (;;) {
         g_charge(2);
         if (node == SENTINEL)
             break;
         g_charge(2);
+        g_set_gpr(28, node);
+        g_set_gpr(29, found);
         g_set_gpr(3, node);
-        g_call(ADDRESS_PLUS_10_8019A060);
+        g_call_from(ADDRESS_PLUS_10_8019A060, 0x8019A8C4);
         g_charge(4);
         g_set_gpr(4, g_gpr(3));
         g_set_gpr(5, key);
         g_set_gpr(3, obj + 0x1D);
-        g_call(PAIR_LESS_8019A020);
+        g_call_from(PAIR_LESS_8019A020, 0x8019A8D4);
         g_charge(2);
         if ((g_gpr(3) & 0xFF) != 0) {
             g_charge(2);
@@ -232,7 +278,11 @@ void TreeFindPairValue_8019A884(void) {
             node = g_read32(node + 0);
         }
     }
+    for (int r = 27; r <= 31; r++)
+        g_set_gpr(r, saved[r - 27]);
+    g_set_gpr(1, sp);
     unsigned charge = 7;
+    g_write32(frame + 8, found);
     uint32_t header = g_read32(obj + 0x10);
     bool use_header = true;
     if (found != header) {
@@ -253,6 +303,7 @@ void TreeFindPairValue_8019A884(void) {
     uint32_t r;
     if (use_header) {
         charge += 3;
+        g_write32(frame + 0xC, header);
         r = header;
     } else {
         charge += 1;

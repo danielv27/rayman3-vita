@@ -6,8 +6,8 @@
 // Time: each block as the generated code charges it (tools/blocks.py); none of these
 // loops is moved into a loop helper. For the one with a call (docs/NATIVE.md, "A function
 // that calls other functions"), its own blocks only: the block with the call is charged
-// before it and the callee passes its own time. Its stack frame (and the save of r31) is
-// not reproduced. Callers named are all the direct `bl` sites in the binary
+// before it and the callee passes its own time. It builds the original's stack frame
+// around its call (since round 12; docs/NATIVE.md, "The stack frame"). Callers named are all the direct `bl` sites in the binary
 // (tools/blocks.py --callers).
 #include "guest/guest.h"
 #include "native.h"
@@ -49,13 +49,22 @@ void List28_MarkByteE_801AA004(void) {
 // 801AD4D8 (dst, src) -> dst: the word at src to dst, then CopyTwoWordsAndByte_801AB09C
 // (dst + 4, src + 4) copies the next two words and the byte after them. r3 comes back as
 // dst. Caller: 801AD41C (in 801AD290). Time: 10 before the call, 7 after.
+// Frame 0x10 bytes (since round 12): r31 saved at +0xC and = dst during the call.
 void CopyWordThenRecord_801AD4D8(void) {
     uint32_t dst = G_ARG(0), src = G_ARG(1);
+    uint32_t sp = g_gpr(1), frame = sp - 0x10, saved31 = g_gpr(31);
     g_charge(10);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0xC, saved31);
+    g_set_gpr(31, dst);
+    g_set_gpr(1, frame);
     g_write32(dst, g_read32(src));
     g_set_gpr(3, dst + 4);
     g_set_gpr(4, src + 4);
     g_call(COPY_TWO_WORDS_AND_BYTE_801AB09C);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(7);
     G_RETURN(dst);
 }

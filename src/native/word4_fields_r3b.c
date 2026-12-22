@@ -13,9 +13,16 @@
 enum { GET_WORD4 = 0x8006C4CC };
 
 // The common start: GetWord4_8006C4CC(p) with p in r3 as it came; returns its result.
+// Each original builds a 0x10-byte frame around the call (the back chain and the return
+// address, no saved register), as here; r1 is back as it came after the call.
 static uint32_t inner(void) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
     g_charge(4);
     g_call(GET_WORD4);
+    g_set_gpr(1, sp);
     return g_gpr(3);
 }
 

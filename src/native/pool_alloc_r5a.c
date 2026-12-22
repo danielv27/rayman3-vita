@@ -10,7 +10,9 @@
 //
 // Time: each function's own blocks, as the generated code charges them; the block with
 // a call is charged before it, and the callee passes its own time. `lmw` counts 11 and
-// `mulli` 3. The stack frame (and the index the originals park in it) is not reproduced.
+// `mulli` 3. Each builds the original's stack frame (docs/NATIVE.md, "The stack
+// frame"), on every path: described at the function; r1 at the frame during the calls,
+// r1 and the saved registers back before every return.
 #include "guest/guest.h"
 #include "native.h"
 
@@ -38,8 +40,21 @@ enum {
 // unlink and 2 after; split, 10, 2 more when there is a next node, then 3, then 3 with a
 // previous node or 1 without; then 3 before the push and 3 + 16 after. Callers (all
 // direct): 8001063C, 8001065C, 8001FF90, 8009F2EC, 8009F374, 801ED35C.
+// Frame 0x30: the back chain, the return address, r27-r31 saved at frame + 0x1C (stmw),
+// pool at frame + 8. During the calls r27 = rest, r28 = need, r29 = the pool's record,
+// r31 = the node, r30 = the new node when it was split (else as it came).
 void Pool_Alloc_80010830(void) {
     uint32_t pool = G_ARG(0), size = G_ARG(1);
+    uint32_t sp = g_gpr(1), frame = sp - 0x30;
+    uint32_t saved[5];
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    for (int r = 27; r <= 31; r++) {
+        saved[r - 27] = g_gpr(r);
+        g_write32(frame + 0x1C + 4 * (uint32_t)(r - 27), saved[r - 27]);
+    }
+    g_write32(frame + 8, pool);
+    g_set_gpr(1, frame);
     uint32_t need = (size + 0x3F) & 0xFFFFFFE0u;
     uint32_t entry = g_read32(POOL_TABLE) + pool * 12;
     unsigned charge = 27;
@@ -58,10 +73,15 @@ void Pool_Alloc_80010830(void) {
     if (node == 0) {
         g_charge(charge + 2 + 16);
         G_RETURN(0);
+        g_set_gpr(1, sp);
         return;
     }
     charge += 4;
     uint32_t rest = g_read32(node + 8) - need;
+    g_set_gpr(27, rest);
+    g_set_gpr(28, need);
+    g_set_gpr(29, entry);
+    g_set_gpr(31, node);
     if (rest < 0x40) {
         g_charge(charge + 3);
         g_set_gpr(3, g_read32(entry + 4));
@@ -73,6 +93,7 @@ void Pool_Alloc_80010830(void) {
         charge += 10;
         g_write32(node + 8, need);
         uint32_t split = node + need;
+        g_set_gpr(30, split);
         g_write32(split + 8, rest);
         g_write32(split + 0, g_read32(node + 0));
         g_write32(split + 4, g_read32(node + 4));
@@ -96,6 +117,9 @@ void Pool_Alloc_80010830(void) {
     g_write32(entry + 8, g_gpr(3));
     g_charge(3 + 16);
     G_RETURN(node + 0x20);
+    for (int r = 27; r <= 31; r++)
+        g_set_gpr(r, saved[r - 27]);
+    g_set_gpr(1, sp);
 }
 
 // 80010930 (pool, address): gives back a block Pool_Alloc_80010830 handed out. Its node
@@ -105,10 +129,24 @@ void Pool_Alloc_80010830(void) {
 // list's new head), which the original leaves in r3. One path. Time: 18 before the first
 // call, 4 before the second, 8 after. Callers (all direct): 800106D4, 8001FEF0, 8009F42C,
 // 8009F438, 8018F8A8, 801ED38C.
+// Frame 0x20: the back chain, the return address, pool at frame + 8, r31 and r30 saved
+// at frame + 0x1C and + 0x18, address at frame + 0xC; r31 = the pool's record and r30 =
+// the node during both calls.
 void Pool_Free_80010930(void) {
     uint32_t pool = G_ARG(0), address = G_ARG(1);
+    uint32_t sp = g_gpr(1), frame = sp - 0x20;
+    uint32_t saved30 = g_gpr(30), saved31 = g_gpr(31);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 8, pool);
+    g_write32(frame + 0x1C, saved31);
+    g_write32(frame + 0x18, saved30);
+    g_write32(frame + 0xC, address);
+    g_set_gpr(1, frame);
     uint32_t entry = g_read32(POOL_TABLE) + pool * 12;
     uint32_t node = address - 0x20;
+    g_set_gpr(31, entry);
+    g_set_gpr(30, node);
     g_charge(18);
     g_set_gpr(3, g_read32(entry + 8));
     g_set_gpr(4, node);
@@ -119,5 +157,8 @@ void Pool_Free_80010930(void) {
     g_set_gpr(3, g_read32(entry + 4));
     g_call(LIST_INSERT_SORTED_MERGE);
     g_write32(entry + 4, g_gpr(3));
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(1, sp);
     g_charge(8);
 }

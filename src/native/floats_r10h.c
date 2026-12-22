@@ -63,6 +63,15 @@ static double single_bits_to_double(uint32_t bits) {
 
 static double load_single(uint32_t addr) { return single_bits_to_double(g_read32(addr)); }
 
+// stwu r1, -size(r1) and the return address at sp + 4; returns the caller's r1.
+static uint32_t enter_frame(uint32_t size) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - size);
+    return sp;
+}
+
 // lfd: the eight bytes at addr as a double.
 static double load_double(uint32_t addr) {
     uint64_t bits = ((uint64_t)g_read32(addr) << 32) | g_read32(addr + 4);
@@ -130,12 +139,17 @@ static double round_to_25_bits(double value) {
 // The callee also gets r6 = big + 0x60000, r7 = 0, r8 = 1, r9 = big, as the original
 // leaves them, and f0 = n as a single (both halves) and f3 = 2^52 (the first half, from
 // lfd): the original makes n a float by the double 2^52 + n less 2^52, in its stack
-// frame (r1 - 0x20 + 8 and + 0xC, not written here). Time: 30, then 2 before the call;
-// after it, 1 more when bit 0x8000 is set (the branch past the other call is a block of
-// its own), then 15.
-// NOT LISTED in natives.def: a function it calls can switch threads (801552FC; tools/g_call_check.py), which g_call does not allow.
+// frame. Frame: 0x20 bytes, that double at + 8 (0x43300000, n), r31 at + 0x1C (the old
+// word at +0xC during the call). Time: 30, then 2 before the call; after it, 1 more when
+// bit 0x8000 is set (the branch past the other call is a block of its own), then 15.
+// 801552FC can switch threads (tools/g_call_check.py); its second bl, for the bit clear,
+// is named with g_call_from.
 void CallWithCurrentObject_8015A618(void) {
     uint32_t object = G_ARG(1), c = G_ARG(2), n = G_ARG(3);
+    uint32_t sp = enter_frame(0x20), frame = sp - 0x20;
+    g_write32(frame + 8, 0x43300000u);
+    g_write32(frame + 0xC, n);
+    g_write32(frame + 0x1C, g_gpr(31));
     g_charge(30);
     double two_to_52 = load_double(TWO_TO_52_805DBA40);
     uint64_t wide_bits = 0x4330000000000000ull | n;  // the double 2^52 + n, as in the frame
@@ -144,6 +158,7 @@ void CallWithCurrentObject_8015A618(void) {
     uint32_t big = g_read32(BIG_805D9328);
     float value = g_single(wide - two_to_52);
     uint32_t old_c = g_read32(big + BIG_WORD_C);
+    g_set_gpr(31, old_c);
     g_write8(BYTE_805D9309, 1);
     g_write8(BYTE_805D930A, 1);
     g_write32(FLOAT_805D9314, float_bits(value));
@@ -160,9 +175,14 @@ void CallWithCurrentObject_8015A618(void) {
     g_set_gpr(7, 0);
     g_set_gpr(8, 1);
     g_set_gpr(9, big);
-    g_call(CALL_801552FC);
-    if (flags & 0x8000u)
+    if (flags & 0x8000u) {
+        g_call(CALL_801552FC);
         g_charge(1);
+    } else {
+        g_call_from(CALL_801552FC, 0x8015A6A0);
+    }
+    g_set_gpr(31, g_read32(frame + 0x1C));
+    g_set_gpr(1, sp);
     g_charge(15);
     g_write32(g_read32(BIG_805D9328) + BIG_WORD_5A654, 0);
     g_write32(g_read32(BIG_805D9328) + BIG_WORD_C, old_c);
@@ -178,9 +198,11 @@ void CallWithCurrentObject_8015A618(void) {
 // top byte of a colour; a guess. r3 as the conversion leaves it. Caller: 800D3E04 (in
 // 800D1538). Float registers before the call: f9 = 4.0 and f0 = 255.0 (lfs, both
 // halves), f8 = 4 * f4, f4 = 4 * f5, f1 = 255 * f7 (single results, both halves); the
-// conversion may change them after. r4 = 8056D640. Time: 17, call, 7.
+// conversion may change them after. r4 = 8056D640. Time: 17, call, 7. Frame: 0x10
+// bytes, no saved register.
 void SetRecord8056D640_8015CD0C(void) {
     uint32_t word = G_ARG(0);
+    uint32_t sp = enter_frame(0x10);
     g_charge(17);
     double f1 = g_fpr(1), f2 = g_fpr(2), f3 = g_fpr(3), f4 = g_fpr(4), f5 = g_fpr(5),
            f6 = g_fpr(6), f7 = g_fpr(7);
@@ -203,6 +225,7 @@ void SetRecord8056D640_8015CD0C(void) {
     g_set_fpr_single(1, (double)alpha);
     g_set_gpr(4, RECORD_8056D640);
     g_call(CVT_FP2UNSIGNED_8001E44C);
+    g_set_gpr(1, sp);
     g_charge(7);
     g_write32(WORD_805D9464, g_gpr(3) << 24);
 }
@@ -245,12 +268,24 @@ void SetFlagAndFloat_8016D4EC(void) {
 // at +4, read after each call), Call_80179F14 (the entry's word at +0, key) with f1 =
 // the f1 this function got (its first half, set before every call as the original's
 // fmr from its saved copy does). r3 and f1 are left as the last call leaves them, or
-// as they came for an empty list; f31, which the original uses for the copy and puts
-// back, is not touched. Caller: 800D3F2C (in 800D1538). Time: 10; per entry 2 for the
-// test, 4, call, 1; 2 for the last test and 8.
+// as they came for an empty list. Frame: 0x20 bytes, f31 at + 0x18 (stfd, 8 bytes; f31
+// holds the copy of f1, first half, during the calls, as the original's fmr leaves it,
+// and is loaded back by lfd at the end), r31 at + 0x14 (the entry during its call), r30
+// at + 0x10 (key). Caller: 800D3F2C (in 800D1538). Time: 10; per entry 2 for the test,
+// 4, call, 1; 2 for the last test and 8.
 void ForEachEntryWithFloat_8017B7B0(void) {
     uint32_t key = G_ARG(0);
     double value = g_fpr(1);
+    uint32_t sp = enter_frame(0x20), frame = sp - 0x20;
+    double saved31 = g_fpr(31);
+    uint64_t bits31;
+    memcpy(&bits31, &saved31, sizeof bits31);
+    g_write32(frame + 0x18, (uint32_t)(bits31 >> 32));
+    g_write32(frame + 0x1C, (uint32_t)bits31);
+    g_set_fpr(31, value);
+    g_write32(frame + 0x14, g_gpr(31));
+    g_write32(frame + 0x10, g_gpr(30));
+    g_set_gpr(30, key);
     g_charge(10);
     uint32_t entry = g_read32(LIST_805D95B8);
     for (;;) {
@@ -261,9 +296,14 @@ void ForEachEntryWithFloat_8017B7B0(void) {
         g_set_fpr(1, value);
         g_set_gpr(3, g_read32(entry));
         g_set_gpr(4, key);
+        g_set_gpr(31, entry);
         g_call(CALL_80179F14);
         g_charge(1);
         entry = g_read32(entry + 4);
     }
+    g_set_fpr(31, load_double(frame + 0x18));
+    g_set_gpr(31, g_read32(frame + 0x14));
+    g_set_gpr(30, g_read32(frame + 0x10));
+    g_set_gpr(1, sp);
     g_charge(8);
 }

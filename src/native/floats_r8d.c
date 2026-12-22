@@ -259,11 +259,13 @@ void Object_ScaledVec17C_8008AD10(void) {
 // at +0x3C. That p + 0x78 is the previous and p + 0xCC the current transform, and the
 // vector a speed, is a guess. Callers: 8007E898 (in 8007E808), 8007E950 (in 8007E8C4).
 //
-// n * d is handed to the callee in this function's stack frame (r1 - 0x60 + 8, as the
-// original has it), and r1 is the frame during the calls. The original also stores d
-// there first, and the words it makes n a float from at +0x18 to +0x2F and, after the
-// call, at +0x30 to +0x47 of the frame: all below the caller's stack pointer, and not
-// reproduced. The callee is called with f0 to f5 as the original has them.
+// Frame 0x60, as the original's: back chain, return address, r31 at +0x5C, r30 +0x58,
+// r29 +0x54, r28 +0x50 (r28 = p, r29 = n, r30 = p + 0x78, r31 = the first callee's
+// result from the second call on); d at +8 to +0x13, then n * d over it, which is
+// handed to the third callee; the three words-pairs it makes n a float from at +0x18 to
+// +0x2F and, after the call, at +0x30 to +0x47; each written where and when the
+// original writes it. r1 is the frame during the calls. The callee is called with f0 to
+// f5 as the original has them.
 // Leaves f0 = the last value stored at p + 0x44, f1 = n as a single, f2 = the value
 // stored at p + 0x3C (both halves each), f3 = 2^52 + 2^31 (first half only), and f4 =
 // d[2], f5 = d[1] (both halves) unless the callee changes them.
@@ -271,11 +273,21 @@ void Object_ScaledVec17C_8008AD10(void) {
 void Object_ScaleStep_8008B064(void) {
     uint32_t p = G_ARG(0), n = G_ARG(1);
     uint32_t sp = g_gpr(1), frame = sp - 0x60, temp = frame + 8;
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0x5C, g_gpr(31));
+    g_write32(frame + 0x58, g_gpr(30));
+    g_write32(frame + 0x54, g_gpr(29));
+    g_set_gpr(29, n);
+    g_write32(frame + 0x50, g_gpr(28));
+    g_set_gpr(28, p);
+    g_set_gpr(30, p + 0x78);
     g_set_gpr(1, frame);
     g_charge(12);
     g_set_gpr(3, p + 0x78);
     g_call(FIELD_ADDRESS34_8002CB28);
     uint32_t before = g_gpr(3);
+    g_set_gpr(31, before);
     g_charge(3);
     g_set_gpr(3, p + 0xCC);
     g_call(FIELD_ADDRESS34_8002CB28);
@@ -285,17 +297,27 @@ void Object_ScaleStep_8008B064(void) {
     double d[3];
     d[0] = load_single(now + 0);
     d[0] = (double)g_single(d[0] - load_single(before + 0));
+    g_write32(frame + 0x1C, flipped);
+    g_write32(frame + 0x18, 0x43300000u);
+    store_float(temp + 0, (float)d[0]);
     double magic = load_double(SIGNED_MAGIC_805DA8F0);
     float count = g_single(two_to_52_plus(flipped) - magic);
     d[1] = load_single(now + 4);
     d[1] = (double)g_single(d[1] - load_single(before + 4));
+    g_write32(frame + 0x24, flipped);
+    g_write32(frame + 0x20, 0x43300000u);
+    store_float(temp + 4, (float)d[1]);
+    g_write32(frame + 0x2C, flipped);
     d[2] = load_single(now + 8);
     d[2] = (double)g_single(d[2] - load_single(before + 8));
+    g_write32(frame + 0x28, 0x43300000u);
     float step[3];
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 3; i++)
         step[i] = g_single((double)count * d[i]);
-        store_float(temp + 4 * (uint32_t)i, step[i]);
-    }
+    store_float(temp + 0, step[0]);
+    store_float(temp + 8, (float)d[2]);
+    store_float(temp + 4, step[1]);
+    store_float(temp + 8, step[2]);
     g_set_fpr_single(0, (double)step[2]);
     g_set_fpr_single(1, (double)step[1]);
     g_set_fpr_single(2, (double)step[0]);
@@ -308,13 +330,23 @@ void Object_ScaleStep_8008B064(void) {
     g_set_gpr(5, temp);
     g_call(TRANSFORM_SET_TRANSLATION_DIFF_800854A4);
     g_charge(33);
+    g_write32(frame + 0x34, flipped);
+    g_write32(frame + 0x30, 0x43300000u);
+    g_write32(frame + 0x3C, flipped);
+    g_write32(frame + 0x38, 0x43300000u);
+    g_write32(frame + 0x44, flipped);
     magic = load_double(SIGNED_MAGIC_805DA8F0);
     count = g_single(two_to_52_plus(flipped) - magic);
     float scaled[3];
     for (uint32_t i = 0; i < 3; i++) {
         scaled[i] = g_single((double)count * load_single(p + 0x3C + 4 * i));
         store_float(p + 0x3C + 4 * i, scaled[i]);
+        if (i == 0) g_write32(frame + 0x40, 0x43300000u);
     }
+    g_set_gpr(31, g_read32(frame + 0x5C));
+    g_set_gpr(30, g_read32(frame + 0x58));
+    g_set_gpr(29, g_read32(frame + 0x54));
+    g_set_gpr(28, g_read32(frame + 0x50));
     g_set_gpr(1, sp);
     G_RETURN(flipped);
     g_set_fpr_single(0, (double)scaled[2]);

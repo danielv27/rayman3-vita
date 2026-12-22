@@ -7,8 +7,8 @@
 // Time: as the generated code charges the blocks (tools/blocks.py; a multiply by a
 // constant counts 3, mtlr 2); none of these loops is in a loop helper. For the three
 // that call (docs/NATIVE.md, "A function that calls other functions"): their own blocks
-// only, the block with the call charged before it; the stack frames and the saved
-// registers are not reproduced (no temporary in them goes to a callee). Callers named
+// only, the block with the call charged before it; each builds the original's stack
+// frame on every path (docs/NATIVE.md, "The stack frame"). Callers named
 // are every direct `bl` site in the binary (tools/blocks.py --callers).
 #include "guest/guest.h"
 #include "native.h"
@@ -20,6 +20,22 @@ enum {
     GET_WORD_0C_80041FF8 = 0x80041FF8,       // (p) -> the word at p + 0xC
     LIST_801FA418 = 0x801FA418,              // its word at +4 is the first node of a list
 };
+
+// stwu r1, -size(r1) and the return address at sp + 4, as the prologue writes them;
+// r1 = the frame. Returns the caller's sp.
+static uint32_t enter_frame(uint32_t size) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - size);
+    return sp;
+}
+
+// stw rN to its slot.
+static void save_reg(int n, uint32_t slot) { g_write32(slot, g_gpr(n)); }
+
+// lwz rN from its slot, as the epilogue does.
+static void load_reg(int n, uint32_t slot) { g_set_gpr(n, g_read32(slot)); }
 
 // 8002C868 (p) -> 1 when one of the n signed halfwords of the array the word at p + 0xC
 // points to is 1, 7 or 8, else 0; n is the signed halfword at p + 2. The search stops at
@@ -84,18 +100,28 @@ void NumberLargeOrInList_80031208(void) {
 // 80105460. Time: 20 with the bit clear; else 13 before the first call, 3 after it, and
 // for each node 3 when its word at +0xC is not p, 6 when it is and the byte is not 1,
 // 7 when both match, then 2 before the call and 2 after it; 8 at the end.
+// Frame 0x10: back chain, return address, r31 at +0xC and r30 at +8, on both paths
+// (r31 = the result so far, r30 = p during the calls).
 void ChainHasOwnerWithByte1_80030EDC(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, 0);
+    save_reg(30, frame + 8);
+    g_set_gpr(30, p);
     uint32_t q = g_read32(g_read32(p + 4) + 4);
     uint32_t found = 0;
     if ((g_read8(q + 0x29) & 0x40) == 0) {
         g_charge(20);
         G_RETURN(0);
+        load_reg(31, frame + 0xC);
+        load_reg(30, frame + 8);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(13);
     g_set_gpr(3, q);
-    g_call(GLOBAL_803E8204_80030F5C);
+    g_call_from(GLOBAL_803E8204_80030F5C, 0x80030F0C);
     g_charge(3);
     uint32_t node;
     while ((node = g_gpr(3)) != 0) {
@@ -105,14 +131,18 @@ void ChainHasOwnerWithByte1_80030EDC(void) {
             g_charge(6 + 2);
         } else {
             found = 1;
+            g_set_gpr(31, 1);
             g_charge(7 + 2);
         }
         g_set_gpr(4, 0);
-        g_call(CHAIN_FIRST_MARKED_80030F6C);
+        g_call_from(CHAIN_FIRST_MARKED_80030F6C, 0x80030F34);
         g_charge(2);
     }
     g_charge(8);
     G_RETURN(found);
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
 }
 
 // 80033398 (p, index, value): r = the word at (the word at p + 4); the word at r + 0x94
@@ -129,16 +159,33 @@ void ChainHasOwnerWithByte1_80030EDC(void) {
 // record: 13 + 4 + 8 + 1 + 2 before the call (28), 1 + 9 after it. All records: 19
 // before the loop, 2 for each test of the loop, 7 before each call and 2 after it, 9 at
 // the end.
+// Frame 0x20: back chain, return address, r31 at +0x1C, r30 +0x18, r29 +0x14, r28 +0x10,
+// on every path. During the calls r28 = value, r30 = the record (the first record for
+// one index), r31 = the number of records, and r29 the loop's count of records done
+// (for one index r29 is left as it came). The two calls name their sites.
 void Records8C_SetByte8BAndFlags_80033398(void) {
     uint32_t p = G_ARG(0), index = G_ARG(1) & 0xFFFF, value = G_ARG(2);
+    uint32_t sp = enter_frame(0x20), frame = sp - 0x20;
+    save_reg(31, frame + 0x1C);
+    save_reg(30, frame + 0x18);
+    save_reg(29, frame + 0x14);
+    save_reg(28, frame + 0x10);
+    g_set_gpr(28, value);
     uint32_t r = g_read32(g_read32(p + 4));
     uint32_t record = g_read32(r + 0x94);
+    g_set_gpr(30, record);
     g_set_gpr(3, r);
     if (record == 0) {
         g_charge(22);
+        load_reg(31, frame + 0x1C);
+        load_reg(30, frame + 0x18);
+        load_reg(29, frame + 0x14);
+        load_reg(28, frame + 0x10);
+        g_set_gpr(1, sp);
         return;
     }
     uint32_t count = g_read32(r + 0x98);
+    g_set_gpr(31, count);
     if (index != 0xFFFF) {
         g_charge(28);
         record += index * 0x8C;
@@ -148,24 +195,36 @@ void Records8C_SetByte8BAndFlags_80033398(void) {
             q = g_read32(record);
         g_set_gpr(3, q);
         g_set_gpr(4, value);
-        g_call(FLAGS30_SET_OR_CLEAR_8003335C);
+        g_call_from(FLAGS30_SET_OR_CLEAR_8003335C, 0x80033400);
         g_charge(10);
+        load_reg(31, frame + 0x1C);
+        load_reg(30, frame + 0x18);
+        load_reg(29, frame + 0x14);
+        load_reg(28, frame + 0x10);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(19);
     for (uint32_t i = 0; i < count; i++) {
         g_charge(2 + 7);
+        g_set_gpr(29, i);
+        g_set_gpr(30, record);
         g_write8(record + 0x8B, (uint8_t)value);
         uint32_t q = g_read32(record + 4);
         if (q == 0)
             q = g_read32(record);
         g_set_gpr(3, q);
         g_set_gpr(4, value);
-        g_call(FLAGS30_SET_OR_CLEAR_8003335C);
+        g_call_from(FLAGS30_SET_OR_CLEAR_8003335C, 0x8003342C);
         g_charge(2);
         record += 0x8C;
     }
     g_charge(2 + 9);
+    load_reg(31, frame + 0x1C);
+    load_reg(30, frame + 0x18);
+    load_reg(29, frame + 0x14);
+    load_reg(28, frame + 0x10);
+    g_set_gpr(1, sp);
 }
 
 // 80042010 (p, key) -> the first node of the list from the word at p + 0x60 (linked
@@ -173,17 +232,27 @@ void Records8C_SetByte8BAndFlags_80033398(void) {
 // node + 0xC, is key; 0 when there is none. Callers: 80057C00, 80058114, 80058510.
 // Time: 10 before the first node; for each node 2 before the call, then 2 + 1 + 2 when
 // it is not the one; 2 + 2 + 7 at the node found, or 1 + 7 at the end of the list.
+// Frame 0x10: back chain, return address, r31 at +0xC and r30 at +8, on every path
+// (r31 = node, r30 = key during the calls).
 void List60_FindByWord0C_80042010(void) {
     uint32_t p = G_ARG(0), key = G_ARG(1);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    save_reg(30, frame + 8);
+    g_set_gpr(30, key);
     uint32_t node = g_read32(p + 0x60);
     g_charge(10);
     while (node != 0) {
         g_charge(2);
+        g_set_gpr(31, node);
         g_set_gpr(3, node);
-        g_call(GET_WORD_0C_80041FF8);
+        g_call_from(GET_WORD_0C_80041FF8, 0x80042034);
         if (g_gpr(3) == key) {
             g_charge(2 + 2 + 7);
             G_RETURN(node);
+            load_reg(31, frame + 0xC);
+            load_reg(30, frame + 8);
+            g_set_gpr(1, sp);
             return;
         }
         g_charge(2 + 1 + 2);
@@ -191,4 +260,7 @@ void List60_FindByWord0C_80042010(void) {
     }
     g_charge(1 + 7);
     G_RETURN(0);
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
 }

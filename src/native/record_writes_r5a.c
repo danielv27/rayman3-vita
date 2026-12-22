@@ -58,18 +58,32 @@ void Table8_SetSubEntry_8006C644(void) {
 // down to 0, its low half tested; the address it walks is computed once from that and
 // stepped by -4. Time: 13 + 2 to enter and test, then 2 before each call and 4 after it
 // (the second being the next test), then 7. Caller: 8006FAB8.
+// The original's frame (docs/NATIVE.md, "The stack frame"): 0x10 bytes, the back chain,
+// the return address, r31 and r30 saved at sp - 4 and sp - 8 and holding the index and
+// the address during each call.
 void Records_SetFlagBitAll_8006FD74(void) {
+    uint32_t sp = g_gpr(1), saved30 = g_gpr(30), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_write32(sp - 8, saved30);
+    g_set_gpr(1, sp - 0x10);
     int32_t i = (int16_t)((int16_t)g_read16(RECORD_COUNT) - 1);
     uint32_t at = RECORD_LIST + ((uint32_t)i << 2);
     unsigned charge = 13 + 2;
     while ((int16_t)i >= 0) {
         g_charge(charge + 2);
+        g_set_gpr(31, (uint32_t)i);
+        g_set_gpr(30, at);
         g_set_gpr(3, g_read32(at));
         g_call(KIND10_SET_FLAG_BIT);
         charge = 4;
         i -= 1;
         at -= 4;
     }
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(1, sp);
     g_charge(charge + 7);
 }
 
@@ -77,7 +91,12 @@ void Records_SetFlagBitAll_8006FD74(void) {
 // original's order (the global between the ninth and the tenth), then calls
 // ClearHalf805D8A9C_8009288C with r3 = 802593F8 as the original leaves it. What the block
 // holds is not known. Time: 17 before the call, 5 after. Caller: 80035D50.
+// Frame 0x10: the back chain and the return address, no saved register.
 void ClearBlock802593F8_80092838(void) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
     for (uint32_t k = 0; k < 9; k++)
         g_write32(BLOCK_802593F8 + 4 * k, 0);
     g_write32(WORD_805D8A8C, 0);
@@ -85,5 +104,6 @@ void ClearBlock802593F8_80092838(void) {
     g_charge(17);
     g_set_gpr(3, BLOCK_802593F8);
     g_call(CLEAR_HALF_805D8A9C);
+    g_set_gpr(1, sp);
     g_charge(5);
 }

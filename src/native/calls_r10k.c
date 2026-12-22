@@ -8,14 +8,15 @@
 // blocks only, as the generated code charges them; the block with a call is charged
 // before it, the callee passes its own time; the `mtlr` counts 2. Every function here
 // has one path. Callers named are every direct `bl` site in the binary
-// (tools/blocks.py --callers). Stack frames and saved registers are not reproduced,
-// except temporaries whose address goes to a callee (801967E0, 80199250): those are
-// written where the original has them and r1 is lowered to the original's frame for
-// the call. Each callee gets the argument registers as the original leaves them.
+// (tools/blocks.py --callers). Each function builds the original's stack frame
+// (docs/NATIVE.md, "The stack frame"): back chain, return address, saved registers in
+// their slots and holding the original's values during the calls, r1 at the frame;
+// temporaries whose address goes to a callee (801967E0, 80199250) are written where the
+// original has them. Each callee gets the argument registers as the original leaves them.
 //
 // The three mutex wrappers (80196AB4, 80196AD4, 80196B00) call OS code that can wait
-// for (lock) or wake (unlock) another thread; g_call runs a callee without taking
-// interrupts (docs/NATIVE.md, "What to write next"). The recorded runs passed with them.
+// for (lock) or wake (unlock) another thread (docs/NATIVE.md, "A callee that makes the
+// thread sleep, or switches to another").
 #include <string.h>
 
 #include "guest/guest.h"
@@ -57,10 +58,44 @@ static double load_single(uint32_t addr) {
     return d;
 }
 
-// Calls callee with the registers as they came; r3 as the callee leaves it.
+// The original's stack frame (docs/NATIVE.md, "The stack frame"), as open_frame and
+// close_frame in calls_r11k.c.
+typedef struct {
+    uint32_t sp;        // the caller's r1
+    uint32_t frame;     // sp - size
+    int first;          // first saved register (r14-r31), 32 when none
+    uint32_t saved[18]; // their values on entry
+} Frame;
+
+// stwu r1, -size(r1); the return address at sp + 4; registers first..31 saved at
+// frame + at, upwards; r1 = the frame.
+static void open_frame(Frame *f, uint32_t size, int first, uint32_t at) {
+    f->sp = g_gpr(1);
+    f->frame = f->sp - size;
+    f->first = first;
+    g_write32(f->frame, f->sp);
+    g_write32(f->sp + 4, g_lr());
+    for (int r = first; r < 32; r++) {
+        f->saved[r - first] = g_gpr(r);
+        g_write32(f->frame + at + 4 * (uint32_t)(r - first), f->saved[r - first]);
+    }
+    g_set_gpr(1, f->frame);
+}
+
+// The saved registers and r1 back as they came.
+static void close_frame(const Frame *f) {
+    for (int r = f->first; r < 32; r++) g_set_gpr(r, f->saved[r - f->first]);
+    g_set_gpr(1, f->sp);
+}
+
+// Calls callee with the registers as they came, in the original's 0x10-byte frame (the
+// back chain and the return address, no saved register); r3 as the callee leaves it.
 static void wrap(uint32_t callee, uint32_t before, uint32_t after) {
+    Frame f;
     g_charge(before);
+    open_frame(&f, 0x10, 32, 0);
     g_call(callee);
+    close_frame(&f);
     g_charge(after);
 }
 
@@ -98,19 +133,20 @@ void StoreWordBehindViaHelpers_80195C48(void) {
 }
 
 // 801967E0 (value) -> 8006D374 (&copy): value is stored in a temporary of this
-// function's stack frame (r1 - 0x10 + 8, as the original has it) and the callee gets
-// its address, with r1 at the frame. r3 is left as the callee leaves it. 336 direct
+// function's stack frame (frame + 8, as the original has it) and the callee gets its
+// address, with r1 at the frame. r3 is left as the callee leaves it. 336 direct
 // callers in 801861A8-801D4A44 (tools/blocks.py --callers). Time: 6 before the call, 5
-// after.
-// NOT LISTED in natives.def: a function it calls can switch threads (8006D374; tools/g_call_check.py), which g_call does not allow.
+// after. Frame 0x10: back chain, return address, the temporary at +8.
+// 8006D374 can switch threads (tools/g_call_check.py); such calls are run once.
 void Call8006D374OnLocalCopy_801967E0(void) {
-    uint32_t sp = g_gpr(1), frame = sp - 0x10, temp = frame + 8;
+    Frame f;
     g_charge(6);
+    open_frame(&f, 0x10, 32, 0);
+    uint32_t temp = f.frame + 8;
     g_write32(temp, G_ARG(0));
     g_set_gpr(3, temp);
-    g_set_gpr(1, frame);  // the callee's own frame goes below the temporary
     g_call(CALL_8006D374);
-    g_set_gpr(1, sp);
+    close_frame(&f);
     g_charge(5);
 }
 
@@ -121,25 +157,29 @@ void MemmoveVia800031EC_8019699C(void) { wrap(MEMMOVE_800031EC, 4, 5); }
 
 // 80196AB4 (mutex): OSLockMutex (mutex); r3 as it leaves it. Callers: 8018EE68 (in
 // 8018EE14), 801DB730 (in 801DB704), 801DC344 (in 801DC32C). Time: 4 before the call,
-// 5 after.
-// NOT LISTED in natives.def: a function it calls can switch threads (800C2D18; tools/g_call_check.py), which g_call does not allow.
+// 5 after. Frame 0x10 (wrap).
+// 800C2D18 can switch threads (tools/g_call_check.py); such calls are run once.
 void LockMutexVia800C2D18_80196AB4(void) { wrap(LOCK_MUTEX_800C2D18, 4, 5); }
 
 // 80196AD4 (mutex) -> 1 when 800C2F2C (mutex) gives 1, else 0. 800C2F2C takes the mutex
 // when it is free or already the current thread's and gives 1, and gives 0 otherwise
 // (OSTryLockMutex, by what it does). Caller: 8018EE50 (in 8018EE14). Time: 4 before the
 // call, 8 after.
+// Frame 0x10: back chain and return address.
 void TryLockMutexIsOne_80196AD4(void) {
+    Frame f;
     g_charge(4);
+    open_frame(&f, 0x10, 32, 0);
     g_call(TRY_LOCK_MUTEX_800C2F2C);
+    close_frame(&f);
     g_charge(8);
     G_RETURN(g_gpr(3) == 1);
 }
 
 // 80196B00 (mutex): OSUnlockMutex (mutex); r3 as it leaves it. Callers: 8018EE98 (in
 // 8018EE88), 801DB6D4 (in 801DB69C), 801DC318 (in 801DC300). Time: 4 before the call,
-// 5 after.
-// NOT LISTED in natives.def: a function it calls can switch threads (800C2DF4; tools/g_call_check.py), which g_call does not allow.
+// 5 after. Frame 0x10 (wrap).
+// 800C2DF4 can switch threads (tools/g_call_check.py); such calls are run once.
 void UnlockMutexVia800C2DF4_80196B00(void) { wrap(UNLOCK_MUTEX_800C2DF4, 4, 5); }
 
 // 80196B48 (p, a, b) -> p: the words at p + 0xC, p + 0x10 and p + 0x14 = 0, the single
@@ -147,10 +187,13 @@ void UnlockMutexVia800C2DF4_80196B00(void) { wrap(UNLOCK_MUTEX_800C2DF4, 4, 5); 
 // the words at p and p + 4 = a and b. Float registers: f0 = the single at 805D7CE0 as
 // loaded (both halves; the callee has no float instruction), nothing else changed.
 // Callers: 801948A8 (in 80194864), 80196BE8 (in 80196B90). Time: 12 before the call, 7
-// after.
+// after. Frame 0x10: r31 saved at +0xC and = p during the call.
 void InitRecordWithSingleAndPair_80196B48(void) {
     uint32_t p = G_ARG(0);
+    Frame f;
     g_charge(12);
+    open_frame(&f, 0x10, 31, 0xC);
+    g_set_gpr(31, p);
     g_write32(p + 0xC, 0);
     g_write32(p + 0x10, 0);
     g_write32(p + 0x14, 0);
@@ -158,6 +201,7 @@ void InitRecordWithSingleAndPair_80196B48(void) {
     g_set_fpr_single(0, load_single(SINGLE_805D7CE0));
     g_write32(p + 8, bits);
     g_call(SET_WORDS_0_AND_4_80196EAC);
+    close_frame(&f);
     g_charge(7);
     G_RETURN(p);
 }
@@ -171,14 +215,17 @@ void InitRecordWithSingleAndPair_80196B48(void) {
 // r5 = 803B58C8 as the original leaves it. r3 is left holding 803B58C8. A static
 // record's start-up copy of the pair at 805D9730, by the look of it. No direct caller
 // (reached through a pointer; seen once, in frame 4). Time: 10 before the first call, 9
-// before the second, 10 after.
+// before the second, 10 after. Frame 0x20: back chain, return address, r31 saved at
+// +0x1C and = frame + 0xC during the calls, the temporaries at +8 to +0x14.
 void InitRecord803B58C8_80199250(void) {
-    uint32_t sp = g_gpr(1), frame = sp - 0x20;
+    Frame f;
     g_charge(10);
+    open_frame(&f, 0x20, 31, 0x1C);
+    uint32_t frame = f.frame;
+    g_set_gpr(31, frame + 0xC);
     g_write32(frame + 8, 0);
     g_set_gpr(4, PAIR_805D9730);
     g_set_gpr(3, frame + 0xC);
-    g_set_gpr(1, frame);  // the callees' frames go below the temporaries
     g_call(COPY_PAIR_80199064);
     g_charge(9);
     uint32_t first = g_read32(frame + 8);
@@ -190,18 +237,24 @@ void InitRecord803B58C8_80199250(void) {
     g_call(COPY_PAIR_80199064);
     g_charge(10);
     g_write32(RECORD_803B58C8 + 0xC, g_read32(frame + 0x14));
-    g_set_gpr(1, sp);
+    close_frame(&f);
     G_RETURN(RECORD_803B58C8);
 }
 
 // (p, q) -> p, r5 passed through: SetWords0To8_801A1BB8 (p, 0, r5), then the word at p
 // = 802372B8, the word at p + 0xC = q, the word at p = table, in that order. A
 // constructor setting a base's table of functions and then its own, by the look of it.
+// Frame 0x10: r30 and r31 saved at +8 and +0xC; r31 = q and r30 = p during the call.
 static void init_record_table(uint32_t table) {
     uint32_t p = G_ARG(0), q = G_ARG(1);
+    Frame f;
     g_charge(9);
+    open_frame(&f, 0x10, 30, 8);
+    g_set_gpr(31, q);
+    g_set_gpr(30, p);
     g_set_gpr(4, 0);
     g_call(SET_WORDS_0_TO_8_801A1BB8);
+    close_frame(&f);
     g_charge(15);
     g_write32(p, TABLE_802372B8);
     g_write32(p + 0xC, q);

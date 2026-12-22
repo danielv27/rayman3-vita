@@ -117,10 +117,24 @@ void InitWord80238B28_801CFE14(void) {
 // copied (padding, by the look of it). Returns p. Time: 8 before the call, 18 after.
 // Callers: 801C98CC, 801C98E0 (in 801C9698), 801CA1B0, 801CA2CC, 801CA45C (in 801CA0E8),
 // 801CAEC4, 801CAF68 (in 801CAC88), 801CB2C4, 801CB43C, 801CB65C (in 801CB1B0).
+// The original's frame (docs/NATIVE.md, "The stack frame"): 0x10 bytes, the back chain,
+// the return address, r31 and r30 saved at sp - 4 and sp - 8 and holding q and p during
+// the call.
 void CopyRecord1C_801CC7A0(void) {
     uint32_t p = G_ARG(0), q = G_ARG(1);
     g_charge(8);
+    uint32_t sp = g_gpr(1), saved30 = g_gpr(30), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(31, q);
+    g_write32(sp - 8, saved30);
+    g_set_gpr(30, p);
+    g_set_gpr(1, sp - 0x10);
     g_call(COPY_PAIR_80199064);
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(1, sp);
     g_write32(p + 0x8, g_read32(q + 0x8));
     g_write32(p + 0xC, g_read32(q + 0xC));
     g_write32(p + 0x10, g_read32(q + 0x10));
@@ -134,10 +148,20 @@ void CopyRecord1C_801CC7A0(void) {
 // +0xC, +0x10, its byte at +0x14 and its word at +0x18 (the fields CopyRecord1C_801CC7A0
 // copies after the first two words, which are left as they are). Returns p. Time: 6
 // before the call, 13 after. Caller: 801CAE9C (in 801CAC88).
+// Frame 0x10: the back chain, the return address, r31 saved at sp - 4 and holding p
+// during the call.
 void ClearRecord1C_801CC804(void) {
     uint32_t p = G_ARG(0);
     g_charge(6);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(31, p);
+    g_set_gpr(1, sp - 0x10);
     g_call(NOTHING_80199078);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_write32(p + 0x8, 0);
     g_write32(p + 0xC, 0);
     g_write32(p + 0x10, 0);

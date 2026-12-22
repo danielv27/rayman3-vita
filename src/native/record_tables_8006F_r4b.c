@@ -48,15 +48,24 @@ void RecordStateToWordFlag_8006F524(void) {
 // that is 1, bit 0 of the byte at (word at p + 8) is set, else cleared (the byte is
 // read and written back either way). The halfword looks like a kind tag (a guess).
 // Caller: 8006FDAC (in a loop), which does not read r3 afterwards; the original leaves
-// the result in r3, the native code does not. The stack frame is not reproduced.
+// the result in r3, the native code does not.
 // Time: kind 0x10 9 before the call, then 4; otherwise 13; then 11 when the bit is set,
-// 10 when it is cleared.
+// 10 when it is cleared. Frame 0x10, on both paths: the back chain at sp - 0x10, the
+// return address at sp + 4, r31 saved at sp - 4 and holding p during the call.
 void Kind10SetFlagBit_8006FC44(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
     int32_t result;
     if (g_read16(p) == 0x10) {
         g_charge(9);
+        g_set_gpr(1, sp - 0x10);
+        g_set_gpr(31, p);
         g_call(KIND10_WORD_TABLE_IS_ZERO);
+        g_set_gpr(31, saved31);
+        g_set_gpr(1, sp);
         g_charge(4);
         result = (int16_t)g_gpr(3);
     } else {

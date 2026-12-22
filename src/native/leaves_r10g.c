@@ -74,13 +74,24 @@ void CopyFourWordsCount5C_80139CB8(void) {
 // changed it), the count = n + 1 and the word at 805D938C = 8050F990 + n * 0x54 (the
 // first record taken, it seems; a guess). The original leaves r3 at 8050F990. Caller:
 // 8013ED28. Time: 11; 7 for each record (3 for the test, 2 before the call, 2 after);
-// 3 for the last test; 17.
+// 3 for the last test; 17. Frame (since round 12, the original's): 0x10 bytes, the back
+// chain, the return address at the caller's sp + 4, r31 at +0xC and r30 at +8 holding
+// the record and its number during each call, both put back at the end.
 void Table54Init_8013A940(void) {
+    uint32_t sp = g_gpr(1), frame = sp - 0x10;
+    uint32_t saved30 = g_gpr(30), saved31 = g_gpr(31);
     g_charge(11);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0xC, saved31);
+    g_write32(frame + 8, saved30);
+    g_set_gpr(1, frame);
     g_write32(TABLE54_COUNT_805D9388, 0);
     uint32_t record = TABLE54_8050F990;
     for (int i = 0; i < 100; i++) {
         g_charge(5);
+        g_set_gpr(31, record);
+        g_set_gpr(30, (uint32_t)i);
         g_set_gpr(3, record);
         g_call(TRANSFORM_INIT_80075648);
         g_charge(2);
@@ -91,6 +102,9 @@ void Table54Init_8013A940(void) {
     g_write32(TABLE54_COUNT_805D9388, n + 1);
     g_write32(TABLE54_CURRENT_805D938C, TABLE54_8050F990 + n * 0x54);
     G_RETURN(TABLE54_8050F990);
+    g_set_gpr(31, g_read32(frame + 0xC));
+    g_set_gpr(30, g_read32(frame + 8));
+    g_set_gpr(1, sp);
 }
 
 // 8013B688 () -> C0DE0005: each word of the 0x1000 bytes at 8050A040 = C0DE0005 and each

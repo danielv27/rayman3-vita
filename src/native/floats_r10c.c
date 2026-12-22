@@ -63,8 +63,9 @@ static void store_float(uint32_t addr, float value) {
 // + 0xC and + 8 of the object at the word at 805D896C (read again for h), as unsigned
 // integers made singles. Each of fsubs, fdivs and fmuls rounds to single. Reads in the
 // original's order: the object, w, the single at px; then the object, the single at py,
-// h. The original builds the two conversion doubles in its own frame (r1 + 8 and
-// r1 + 0x10, 0x20 below the caller's stack pointer); they are not written here. Leaves
+// h. Frame: 0x20 bytes, r31 at + 0x1C (py during the call), r30 at + 0x18 (px), and,
+// after the call, the two conversion doubles at + 8 (0x43300000, w) and + 0x10
+// (0x43300000, h), written in the original's order. Leaves
 // f0 = the result stored at py, f1 = the single read from py, f3 = 100.0 (both halves
 // each) and f2 = 2^52, read from 805DA3D0 (first half only). r3 is left at the object.
 // Callers (all direct): 80064E78 (in 80064DF4), 80064F80 (in 80064F4C), 80065964 (in
@@ -74,21 +75,33 @@ static void store_float(uint32_t addr, float value) {
 // Time: 8 before the call, 62 after (fdivs counts 17, mtlr 2).
 void ToPercentOfViewSize_80064B48(void) {
     uint32_t px = G_ARG(1), py = G_ARG(2);
+    uint32_t sp = g_gpr(1), frame = sp - 0x20;
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0x1C, g_gpr(31));
+    g_write32(frame + 0x18, g_gpr(30));
+    g_set_gpr(31, py);
+    g_set_gpr(30, px);
+    g_set_gpr(1, frame);
     g_charge(8);
     g_call(CALL_800A0590);
     g_charge(62);
     uint32_t view = g_read32(VIEW_805D896C);
+    g_write32(frame + 8, 0x43300000u);
     uint32_t width = g_read32(view + 0xC);
+    g_write32(frame + 0xC, width);
     double big = load_double(TWO_TO_52_805DA3D0);
     double x = load_single(px);
     double hundred = load_single(HUNDRED_805DA3C8);
     float w = g_single(two_to_52_plus(width) - big);
     float xq = g_single(x / (double)w);
     float xr = g_single(hundred * (double)xq);
+    g_write32(frame + 0x10, 0x43300000u);
     store_float(px, xr);
     view = g_read32(VIEW_805D896C);
     double y = load_single(py);
     uint32_t height = g_read32(view + 8);
+    g_write32(frame + 0x14, height);
     float h = g_single(two_to_52_plus(height) - big);
     float yq = g_single(y / (double)h);
     float yr = g_single(hundred * (double)yq);
@@ -97,5 +110,8 @@ void ToPercentOfViewSize_80064B48(void) {
     g_set_fpr_single(1, y);
     g_set_fpr(2, big);
     g_set_fpr_single(3, hundred);
+    g_set_gpr(31, g_read32(frame + 0x1C));
+    g_set_gpr(30, g_read32(frame + 0x18));
+    g_set_gpr(1, sp);
     G_RETURN(view);
 }

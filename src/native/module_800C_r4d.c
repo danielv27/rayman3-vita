@@ -40,12 +40,22 @@ static uint32_t bits_from_float(float value) {
 // in r3; its callers (800C93C8, 800C9418, 800E8734, all direct ones) overwrite r3, so it
 // is declared VOID. What the objects are (a current camera or actor and its position?)
 // is a guess. Time: 6 before the first call, 1 before the second, 13 after.
+// Frame 0x10: the back chain at sp - 0x10, the return address at sp + 4, r31 saved at
+// sp - 4 and holding out during the calls.
 void CopyVec3From24Of803E8210_800C7FEC(void) {
     uint32_t out = G_ARG(0);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
     g_charge(6);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(1, sp - 0x10);
+    g_set_gpr(31, out);
     g_call(GET_WORD_803E8210);
     g_charge(1);
     g_call(GET_FIELD_04);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(13);
     uint32_t object = g_read32(g_gpr(3) + 0x24);
     g_write32(out + 0, g_read32(object + 0x34));

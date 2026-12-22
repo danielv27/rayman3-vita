@@ -4,8 +4,8 @@
 // only the entry sizes and offsets are.
 //
 // Time: each block as the generated code charges it (tools/blocks.py); the block with
-// a `bl` is charged before the call, and the callee passes its own time. Stack frames
-// and saved registers are not reproduced (no temporary in them goes to a callee).
+// a `bl` is charged before the call, and the callee passes its own time. The three
+// that call build the original's stack frame (docs/NATIVE.md, "The stack frame").
 // Callers named are the functions holding every direct `bl` site in the binary
 // (tools/blocks.py --callers).
 //
@@ -29,6 +29,22 @@ enum {
     WORD_805D7168 = 0x805D7168,     // a word (r13 - 0x7E18): set to 1
 };
 
+// stwu r1, -size(r1) and the return address at sp + 4, as the prologue writes them;
+// r1 = the frame. Returns the caller's sp.
+static uint32_t enter_frame(uint32_t size) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - size);
+    return sp;
+}
+
+// stw rN to its slot.
+static void save_reg(int n, uint32_t slot) { g_write32(slot, g_gpr(n)); }
+
+// lwz rN from its slot, as the epilogue does.
+static void load_reg(int n, uint32_t slot) { g_set_gpr(n, g_read32(slot)); }
+
 // 8005F5A0 (i, value) -> what SumEntryWords_8005F51C returns: for i below 10
 // (unsigned), value becomes the second word of entry i of the table at 8042CE78; then,
 // whatever i is, the sums are made again by that function (which takes no argument; it
@@ -36,9 +52,10 @@ enum {
 // original leaves them, and r3 = i otherwise). Entry 0's second word is the sum, so a
 // store there is overwritten by the call. Time: 11 before the call after a store, 6
 // without one; 5 after. Callers: 8005F5DC, 8005F724 (twice), 8005F7D0 (twice), 80061CA8
-// (four times).
+// (four times). Frame 0x10: back chain, return address.
 void SetEntryWord4AndSum_8005F5A0(void) {
     uint32_t i = G_ARG(0), value = G_ARG(1);
+    uint32_t sp = enter_frame(0x10);
     if (i < 10) {
         g_charge(11);
         uint32_t entry = PAIRS_8042CE78 + (i << 3);
@@ -49,6 +66,7 @@ void SetEntryWord4AndSum_8005F5A0(void) {
         g_charge(6);
     }
     g_call(SUM_ENTRY_WORDS_8005F51C);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
@@ -112,18 +130,31 @@ void ClearRecordBytes22E_80061240(void) {
 // holding value (the callee leaves r3 alone), so nothing is returned. Time: 17 before
 // the first call, 8 before each of the others, 12 after the last. Callers: 8006ECEC,
 // 8006ED18.
+// Frame 0x20: back chain, return address, r31 at +0x1C, r30 +0x18, r29 +0x14 (r31 =
+// slot, r30 = record, r29 = value during the calls; one call site in a loop, named).
 void StoreRecordSlotWords_8006EC88(void) {
     uint32_t value = G_ARG(0), record = G_ARG(1);
+    uint32_t sp = enter_frame(0x20), frame = sp - 0x20;
+    save_reg(31, frame + 0x1C);
+    save_reg(30, frame + 0x18);
+    g_set_gpr(30, record);
+    save_reg(29, frame + 0x14);
+    g_set_gpr(29, value);
     g_charge(13);
     for (uint32_t slot = 0; slot < 3; slot++) {
         g_charge(4);
+        g_set_gpr(31, slot);
         g_set_gpr(3, value);
         g_set_gpr(4, record);
         g_set_gpr(5, slot);
-        g_call(STORE_RECORD_SLOT_WORD_8006EC4C);
+        g_call_from(STORE_RECORD_SLOT_WORD_8006EC4C, 0x8006ECBC);
         g_charge(4);
     }
     g_charge(8);
+    load_reg(31, frame + 0x1C);
+    load_reg(30, frame + 0x18);
+    load_reg(29, frame + 0x14);
+    g_set_gpr(1, sp);
 }
 
 // 800711D4 (): walks the list whose count is the word at 8042F620 + 0x12E0 and whose
@@ -189,15 +220,26 @@ void GetEntryWords2D8_80074960(void) {
 // each word is read after its call and stored before the next. Returns what the third
 // call returns (src + 0x34). Time: 9 before the first call, 4 before the second and the
 // third, 9 after. Callers: 8007DA4C, 8007E9D8 (three times).
+// Frame 0x10: back chain, return address, r31 at +0xC and r30 at +8 (r31 = src, r30 =
+// dst during the calls); the three calls name their sites.
 void CopyField34To1A0_8007DFA4(void) {
+    static const uint32_t sites[3] = {0x8007DFC4, 0x8007DFD4, 0x8007DFE4};
     uint32_t dst = G_ARG(0), src = G_ARG(1);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, src);
+    save_reg(30, frame + 8);
+    g_set_gpr(30, dst);
     g_charge(9);
     for (uint32_t k = 0; k < 3; k++) {
         g_set_gpr(3, src);
-        g_call(FIELD_ADDRESS_34_8002CB28);
+        g_call_from(FIELD_ADDRESS_34_8002CB28, sites[k]);
         g_charge(k < 2 ? 4 : 9);
         g_write32(dst + 0x1A0 + 4 * k, g_read32(g_gpr(3) + 4 * k));
     }
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
 }
 
 // 80085634 (p): the halfword at p + 0x2E is set to 99. r3 is left as it came. What

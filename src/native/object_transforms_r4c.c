@@ -90,11 +90,14 @@ void Record252_GetFloat2E8_80074A1C(void) {
 // Sets transform t's translation to a op b through SetState2AndVec4 (8007D8B0), the
 // three floats computed into a temporary in this function's stack frame (r1 - 0x20 + 8,
 // as the original has it), whose address the callee gets in r4. 17 before the call, 5
-// after.
+// after. Frame 0x20: the back chain at sp - 0x20, the return address at sp + 4, the
+// temporary at frame + 8.
 static void set_translation(bool subtract) {
     uint32_t a = G_ARG(1), b = G_ARG(2);
     g_charge(17);
     uint32_t sp = g_gpr(1), frame = sp - 0x20, temp = frame + 8;
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
     for (uint32_t i = 0; i < 3; i++) {
         float x = load_float(a + 4 * i), y = load_float(b + 4 * i);
         store_float(temp + 4 * i, g_single(subtract ? (double)x - y : (double)x + y));
@@ -118,12 +121,21 @@ void Transform_SetTranslationSum_800854F8(void) { set_translation(false); }
 // record at p + 0xCC, whose address (p + 0x100) it gets from FieldAddress34(p + 0xCC);
 // that address is left in r3, as the original leaves it. What p is (an object; the
 // floats at +0x6C a speed?) is a guess. Direct callers: 8007F190, 8007F1A4. Time: 7
-// before the call, 18 after.
+// before the call, 18 after. Frame 0x10: the back chain at sp - 0x10, the return
+// address at sp + 4, r31 saved at sp - 4 and holding p during the call.
 void Object_AddVec6CToTranslation_80087BBC(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
     g_charge(7);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(1, sp - 0x10);
+    g_set_gpr(31, p);
     g_set_gpr(3, p + 0xCC);
     g_call(FIELD_ADDRESS34);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(18);
     uint32_t q = g_gpr(3);
     for (uint32_t i = 0; i < 3; i++)
@@ -135,22 +147,40 @@ void Object_AddVec6CToTranslation_80087BBC(void) {
 // (Record84_Copy); then, always, copies the record at p + 0xCC over the one at p + 0x78.
 // Reading p + 0x78 as the previous and p + 0xCC as the current transform of an object
 // is a guess. Time: 12, then 3 before each call, 8 after the last.
+// Frame 0x20: the back chain at sp - 0x20, the return address at sp + 4, r31, r30, r29
+// saved at frame + 0x1C, + 0x18, + 0x14 and holding p + 0xCC, p + 0x78 and p during the
+// calls. The three calls of Record84_Copy are named by their sites (g_call_from).
 void Object_CopyTransforms_80089DF8(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = g_gpr(1), frame = sp - 0x20;
+    uint32_t saved31 = g_gpr(31), saved30 = g_gpr(30), saved29 = g_gpr(29);
     g_charge(12);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0x1C, saved31);
+    g_write32(frame + 0x18, saved30);
+    g_write32(frame + 0x14, saved29);
+    g_set_gpr(1, frame);
+    g_set_gpr(29, p);
+    g_set_gpr(31, p + 0xCC);
+    g_set_gpr(30, p + 0x78);
     if (g_read32(p + 0xC) & 4) {
         g_charge(3);
         g_set_gpr(4, p + 0x78);
         g_set_gpr(3, p + 0x2D4);
-        g_call(RECORD84_COPY);
+        g_call_from(RECORD84_COPY, 0x80089E30);
         g_charge(3);
         g_set_gpr(4, p + 0xCC);
         g_set_gpr(3, p + 0x280);
-        g_call(RECORD84_COPY);
+        g_call_from(RECORD84_COPY, 0x80089E3C);
     }
     g_charge(3);
     g_set_gpr(3, p + 0x78);
     g_set_gpr(4, p + 0xCC);
-    g_call(RECORD84_COPY);
+    g_call_from(RECORD84_COPY, 0x80089E48);
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(29, saved29);
+    g_set_gpr(1, sp);
     g_charge(8);
 }

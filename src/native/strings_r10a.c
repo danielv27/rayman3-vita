@@ -60,7 +60,8 @@ void StrRChr_80027004(void) {
 // difference, -1 when a ends first, 1 when b ends first, 0 when both end together. The
 // buffers' addresses go to the callees, so they are at the original's address (the
 // caller's r1 - 0x410), and r1 is set to that frame for the calls and put back at the
-// end. Longer strings overrun the buffers, as in the original. Callers: 27 (800322D8,
+// end; the frame also holds the back chain, the return address and r31 at + 0x40C (b
+// during the calls). Longer strings overrun the buffers, as in the original. Callers: 27 (800322D8,
 // 80032810, 80032DCC, 80033A94, 80035A40, 80037464, 8003747C, 80038B78, 800397B0,
 // 8003C4C8, 80040A00, 8005FEE4, 80064AB4, 8006A18C, 8006A1A4, 800701E0, 800991E0,
 // 80099268, 8009F50C, 800EE268, 800F6D00, 80116B0C, 8011D55C, 8011D59C, 8012D6B0,
@@ -73,6 +74,10 @@ void StrICmp_800270F0(void) {
     uint32_t sp = g_gpr(1), frame = sp - 0x410;
     uint32_t buf_a = frame + 0x208, buf_b = frame + 8;
     g_charge(8);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0x40C, g_gpr(31));
+    g_set_gpr(31, b);
     g_set_gpr(1, frame);
     g_set_gpr(4, a);
     g_set_gpr(3, buf_a);
@@ -87,6 +92,7 @@ void StrICmp_800270F0(void) {
     g_charge(2);
     g_set_gpr(3, buf_b);
     g_call(ASCII_TO_UPPER_IN_PLACE_800270B4);
+    g_set_gpr(31, g_read32(frame + 0x40C));
     g_set_gpr(1, sp);
     g_charge(3);
     uint32_t pa = buf_a, pb = buf_b;
@@ -135,9 +141,16 @@ done:
 // word at +0xC. 0 for a null name. Callers: 801056C4, 80115FB4, 801228D0, 801228FC.
 // Time: 11; 2 and 7 without a list; 2, then 2 and 7 for a null name; 2; for each record
 // 2 (the test), 3 before the call and 2 after, then 1 when the name differs or 2 when it
-// matches; 1 at the end of the list; 7.
+// matches; 1 at the end of the list; 7. Frame: 0x10 bytes, r31 at + 0xC (the record
+// during its call), r30 at + 8 (name); written on every path.
 void FindNamedRecord_80033A48(void) {
     uint32_t name = G_ARG(0);
+    uint32_t sp = g_gpr(1), frame = sp - 0x10;
+    uint32_t saved31 = g_gpr(31), saved30 = g_gpr(30);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0xC, saved31);
+    g_write32(frame + 8, saved30);
     g_charge(11);
     uint32_t header = g_read32(NAMED_LIST_803E9760);
     if (header == 0) {
@@ -151,6 +164,8 @@ void FindNamedRecord_80033A48(void) {
         G_RETURN(0);
         return;
     }
+    g_set_gpr(1, frame);
+    g_set_gpr(30, name);
     g_charge(2);
     uint32_t record = g_read32(header);
     for (;;) {
@@ -160,9 +175,13 @@ void FindNamedRecord_80033A48(void) {
         g_charge(3);
         g_set_gpr(3, name);
         g_set_gpr(4, record + 0x20);
+        g_set_gpr(31, record);
         g_call(STRICMP_800270F0);
         g_charge(2);
         if (g_gpr(3) == 0) {
+            g_set_gpr(31, g_read32(frame + 0xC));
+            g_set_gpr(30, g_read32(frame + 8));
+            g_set_gpr(1, sp);
             g_charge(2 + 7);
             G_RETURN(record);
             return;
@@ -170,6 +189,9 @@ void FindNamedRecord_80033A48(void) {
         g_charge(1);
         record = g_read32(record + 0xC);
     }
+    g_set_gpr(31, g_read32(frame + 0xC));
+    g_set_gpr(30, g_read32(frame + 8));
+    g_set_gpr(1, sp);
     g_charge(1 + 7);
     G_RETURN(0);
 }

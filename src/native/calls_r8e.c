@@ -4,9 +4,8 @@
 // this one's subtree" of a table of 12-byte entries. What the records are is not known.
 //
 // Callers named are all the direct `bl` sites in the binary (tools/blocks.py
-// --callers); "no direct caller" means reached through a pointer. The stack frame and
-// the saved r31 are not reproduced: no temporary in a frame goes to a callee
-// (docs/NATIVE.md). Time: the function's own blocks as the generated code charges
+// --callers); "no direct caller" means reached through a pointer. Each builds the
+// original's stack frame on every path (docs/NATIVE.md, "The stack frame"). Time: the function's own blocks as the generated code charges
 // them, the block with the `bl` before the call; the callee passes its own.
 #include <string.h>
 
@@ -24,6 +23,22 @@ enum {
     ZERO_805DB660 = 0x805DB660,                // the single 0.0 (.sdata2, r2 - 0x6380)
     INDEX_805D9260 = 0x805D9260,               // a byte (.sbss, r13 - 0x5D20): a record number
 };
+
+// stwu r1, -size(r1) and the return address at sp + 4, as the prologue writes them;
+// r1 = the frame. Returns the caller's sp.
+static uint32_t enter_frame(uint32_t size) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - size);
+    return sp;
+}
+
+// stw rN to its slot.
+static void save_reg(int n, uint32_t slot) { g_write32(slot, g_gpr(n)); }
+
+// lwz rN from its slot, as the epilogue does.
+static void load_reg(int n, uint32_t slot) { g_set_gpr(n, g_read32(slot)); }
 
 // What lfs leaves in a register for these 32 bits: the single widened to double
 // exactly; a NaN keeps its payload. As load_single in float_fields_r2e.c, from the bits.
@@ -59,11 +74,13 @@ static uint32_t store_single_bits(double value) {
 // callee leaves (a word of the copy); none of the four callers reads it (each loads
 // r0 and r3 or r4 anew straight after), and the callee is declared VOID already, so
 // this is VOID too. Callers: 800EDD50, 800EDE60, 800EDED4 (in 800ED3D0), 800EE4D0 (in
-// 800EE49C). Time: 5 before the call, 5 after.
+// 800EE49C). Time: 5 before the call, 5 after. Frame 0x10: back chain, return address.
 void CopyRecord84ToField18_800EE528(void) {
+    uint32_t sp = enter_frame(0x10);
     g_charge(5);
     g_set_gpr(3, G_ARG(0) + 0x18);
     g_call(RECORD84_COPY_800787DC);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
@@ -75,14 +92,16 @@ void CopyRecord84ToField18_800EE528(void) {
 // 800F0A20 (x) -> the word at c + 0x148, or 0 when the chain ends early. 15 direct
 // callers, the first 800EEC9C. Time: 4 before the first call, 3 after; then 2 + 5 when
 // b is 0; else 1 before the second call and 2 after, then 2 + 5 when c is 0, else
-// 1 + 5.
+// 1 + 5. Frame 0x10: back chain, return address.
 void ChainWord148_800F0A20(void) {
+    uint32_t sp = enter_frame(0x10);
     g_charge(4);
     g_call(GET_WORD4_8006C4CC);
     uint32_t b = g_read32(g_gpr(3) + 8);
     if (b == 0) {
         g_charge(3 + 2 + 5);
         G_RETURN(0);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(3 + 1);
@@ -92,10 +111,12 @@ void ChainWord148_800F0A20(void) {
     if (c == 0) {
         g_charge(2 + 2 + 5);
         G_RETURN(0);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(2 + 1 + 5);
     G_RETURN(g_read32(c + 0x148));
+    g_set_gpr(1, sp);
 }
 
 // 800FFAE0 (x, out) -> 1 or 0. d = the word at c + 0x148. When the chain ends early,
@@ -107,14 +128,20 @@ void ChainWord148_800F0A20(void) {
 // 80101FEC). Time: 6 before the first call, 3 after; then 2 + 6 when b is 0; else 1
 // before the second call and 2 after; then 2 + 6 when c is 0; else 3, then 2 + 6 when
 // d is 0; else 3, then 2 + 6 when the bit is clear, else 7 + 6.
+// Frame 0x10: back chain, return address, r31 at +0xC (r31 = out during the calls).
 void ChainVec34IfBit0_800FFAE0(void) {
     uint32_t out = G_ARG(1);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, out);
     g_charge(6);
     g_call(GET_WORD4_8006C4CC);
     uint32_t b = g_read32(g_gpr(3) + 8);
     if (b == 0) {
         g_charge(3 + 2 + 6);
         G_RETURN(0);
+        load_reg(31, frame + 0xC);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(3 + 1);
@@ -124,17 +151,23 @@ void ChainVec34IfBit0_800FFAE0(void) {
     if (c == 0) {
         g_charge(2 + 2 + 6);
         G_RETURN(0);
+        load_reg(31, frame + 0xC);
+        g_set_gpr(1, sp);
         return;
     }
     uint32_t d = g_read32(c + 0x148);
     if (d == 0) {
         g_charge(2 + 3 + 2 + 6);
         G_RETURN(0);
+        load_reg(31, frame + 0xC);
+        g_set_gpr(1, sp);
         return;
     }
     if ((g_read32(d + 4) & 1) == 0) {
         g_charge(2 + 3 + 3 + 2 + 6);
         G_RETURN(0);
+        load_reg(31, frame + 0xC);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(2 + 3 + 3 + 7 + 6);
@@ -142,6 +175,8 @@ void ChainVec34IfBit0_800FFAE0(void) {
     g_write32(out + 4, g_read32(d + 0x38));
     g_write32(out + 8, g_read32(d + 0x3C));
     G_RETURN(1);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
 }
 
 // 80106F14 (x, out) -> 1: fills the value-and-type record at out with three words and
@@ -154,8 +189,12 @@ void ChainVec34IfBit0_800FFAE0(void) {
 // original touches, and only there). Both callees are called with r4 = out, as it
 // comes. No direct caller. Time: 6 before the first call, 5 after; then 5 + 6 when b
 // is 0; else 1 before the second call and 2 after, then 5 + 6 when c is 0, else 8 + 6.
+// Frame 0x10: back chain, return address, r31 at +0xC (r31 = out during the calls).
 void TaggedValue_SetChainVec3C_80106F14(void) {
     uint32_t out = G_ARG(1);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, out);
     g_charge(6);
     g_call(GET_WORD4_8006C4CC);
     uint32_t b = g_read32(g_gpr(3) + 8);
@@ -185,6 +224,8 @@ void TaggedValue_SetChainVec3C_80106F14(void) {
         g_set_fpr_single(0, widen_single(zero));
     }
     G_RETURN(1);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
 }
 
 // 801072C0 (unused, out) -> 1: calls Record252_GetFloat2E8_80074A1C with the byte at
@@ -193,8 +234,12 @@ void TaggedValue_SetChainVec3C_80106F14(void) {
 // The callee is called with r4 = out, as it comes. Float registers: f1 is left as the
 // callee leaves it (the float stored); the original touches no other. No direct
 // caller. Time: 7 before the call, 10 after.
+// Frame 0x10: back chain, return address, r31 at +0xC (r31 = out during the call).
 void TaggedValue_SetRecordFloat2E8_801072C0(void) {
     uint32_t out = G_ARG(1);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, out);
     g_charge(7);
     g_set_gpr(3, g_read8(INDEX_805D9260));
     g_call(GET_FLOAT_2E8_80074A1C);
@@ -202,6 +247,8 @@ void TaggedValue_SetRecordFloat2E8_801072C0(void) {
     g_write32(out + 0, store_single_bits(g_fpr(1)));
     g_write32(out + 0xC, 8);
     G_RETURN(1);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
 }
 
 // 80116DF8 (owner, entry) -> entry: entry is a 12-byte entry of a table. When its
@@ -213,12 +260,18 @@ void TaggedValue_SetRecordFloat2E8_801072C0(void) {
 // entry takes the first path. Callers: 80116E94 (in 80116E80), 80116EDC (in 80116EA8),
 // 80116F40 (in 80116F0C), 80117040 (in 80117020), 801170B4 (in 80117074). Time: 8,
 // then 5 + 6 for a set halfword (19); else 2 before the call and 12 + 6 after.
+// Frame 0x10: back chain, return address, r31 at +0xC (r31 = entry), on both paths.
 void EntryAfterSubtreeCached_80116DF8(void) {
     uint32_t owner = G_ARG(0), entry = G_ARG(1);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, entry);
     uint32_t skip = g_read16(entry + 8);
     if (skip != 0) {
         g_charge(8 + 5 + 6);
         G_RETURN(entry + skip * 12);
+        load_reg(31, frame + 0xC);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(8 + 2);
@@ -231,6 +284,8 @@ void EntryAfterSubtreeCached_80116DF8(void) {
     int32_t quotient = (int32_t)(((int64_t)0x2AAAAAAB * (int64_t)distance) >> 32) >> 1;
     quotient += (int32_t)((uint32_t)quotient >> 31);
     g_write16(entry + 8, (uint16_t)quotient);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
 }
 
 // 8011C0B0 (which, out, f1 = value): the three words at out are set to the single 0.0
@@ -241,8 +296,12 @@ void EntryAfterSubtreeCached_80116DF8(void) {
 // does not change it. Float registers: f0 is left holding the 0.0 (set before the
 // call, as in the original); f1 is not changed. Callers: 8011C3E8, 8011C448 (in
 // 8011C0F4). Time: 10 before the call, 8 after.
+// Frame 0x10: back chain, return address, r31 at +0xC (r31 = out during the call).
 void TaggedValue_SetOneVecComponent_8011C0B0(void) {
     uint32_t out = G_ARG(1);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, out);
     g_charge(10);
     uint32_t zero = g_read32(ZERO_805DB660);
     g_write32(out + 0, zero);
@@ -252,4 +311,6 @@ void TaggedValue_SetOneVecComponent_8011C0B0(void) {
     g_call(SET_VEC_COMPONENT_8011C070);
     g_charge(8);
     g_write32(out + 0xC, 0x15);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
 }

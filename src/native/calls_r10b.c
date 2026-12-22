@@ -10,8 +10,10 @@
 // blocks only, as the generated code charges them; the block with the call is charged
 // before it, the callee passes its own time; `mtlr` counts 2, `lmw`/`stmw` 11 and
 // `fdivs` 17. Callers named are every direct `bl` site in the binary (tools/blocks.py
-// --callers). Stack frames and saved registers are not reproduced, except the
-// temporary of 80048928, which its callees read.
+// --callers). Each function builds the original's stack frame around its calls (back
+// chain, return address, saved registers in their slots, the callee-saved registers
+// holding during each call what the original has in them; docs/NATIVE.md, "The stack
+// frame"); each comment says which frame.
 #include <string.h>
 
 #include "guest/guest.h"
@@ -86,6 +88,33 @@ static uint32_t store_single_bits(double value) {
     return (significand >> (905 - exponent)) | (uint32_t)((bits >> 32) & 0x80000000u);
 }
 
+// The prologue's stwu and saved return address: the back chain at sp - size, g_lr() at
+// sp + 4, r1 lowered to the frame. Returns the caller's sp, which the epilogue puts back
+// in r1.
+static uint32_t enter_frame(uint32_t size) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - size);
+    return sp;
+}
+
+// stw rN to its slot / lwz rN back from it.
+static void save_reg(int n, uint32_t slot) { g_write32(slot, g_gpr(n)); }
+static void load_reg(int n, uint32_t slot) { g_set_gpr(n, g_read32(slot)); }
+
+// stfd fN to its slot (8 bytes) / lfd fN back from it (the first half only, as lfd).
+static void save_fpr(int n, uint32_t slot) {
+    double d = g_fpr(n);
+    uint64_t bits;
+    memcpy(&bits, &d, sizeof bits);
+    g_write32(slot, (uint32_t)(bits >> 32));
+    g_write32(slot + 4, (uint32_t)bits);
+}
+static void load_fpr(int n, uint32_t slot) {
+    g_set_fpr(n, double_from_bits(((uint64_t)g_read32(slot) << 32) | g_read32(slot + 4)));
+}
+
 // 800347B0 () -> 803E7C0C: the single at 803E7CC8 (+0xBC of the globals at 803E7C0C) =
 // the word at 805D934C divided by TimerClock_8009F19C (1), the time base's ticks per
 // second: both unsigned words are made singles the usual way (2^52 + n as a double
@@ -134,11 +163,18 @@ void StoreRatioToClock_800347B0(void) {
 // word at +0x3C; while n > 0 (signed), the record is the word at node + 0, node becomes
 // the word at node + 4 after the call, n goes down by one. r3 is left as the original
 // leaves it: the last callee's result, or the word at p + 4 when the list is empty
-// (declared INT). Time: 8 before the first call, 4 after it; per record 2 (the test), 3
-// before the call and 2 after; 2 for the last test and 7 at the end.
-static void set_pending_with_list(uint32_t v) {
+// (declared INT). The loop's call is the second bl of 800923DC (`site`). Frame: 0x10
+// bytes, r31 at +0xC and r30 at +8; r30 = p and r31 as it came during the first call,
+// r30 = n and r31 = node during each call of the loop. Time: 8 before the first call, 4
+// after it; per record 2 (the test), 3 before the call and 2 after; 2 for the last test
+// and 7 at the end.
+static void set_pending_with_list(uint32_t v, uint32_t site) {
     uint32_t p = G_ARG(0);
     g_charge(8);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    save_reg(30, frame + 8);
+    g_set_gpr(30, p);
     g_set_gpr(4, v);
     g_call(SET_PENDING_800923DC);
     g_charge(4);
@@ -147,34 +183,41 @@ static void set_pending_with_list(uint32_t v) {
     uint32_t node = g_read32(r3 + 0x3C);
     while (g_charge(2), n > 0) {
         g_charge(3);
+        g_set_gpr(30, (uint32_t)n);
+        g_set_gpr(31, node);
         g_set_gpr(3, g_read32(node));
         g_set_gpr(4, v);
-        g_call(SET_PENDING_800923DC);
+        g_call_from(SET_PENDING_800923DC, site);
         g_charge(2);
         r3 = g_gpr(3);
         node = g_read32(node + 4);
         n--;
     }
     g_charge(7);
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
     G_RETURN(r3);
 }
 
 // 80037F08 (p): pending state 0 for p and its list's records (above). Caller: 80037E5C
 // (in 80037D60).
-void SetPending0WithList_80037F08(void) { set_pending_with_list(0); }
+void SetPending0WithList_80037F08(void) { set_pending_with_list(0, 0x80037F40); }
 // 80037F6C (p): pending state 1 for p and its list's records (above). Caller: 80037ECC
 // (in 80037D60).
-void SetPending1WithList_80037F6C(void) { set_pending_with_list(1); }
+void SetPending1WithList_80037F6C(void) { set_pending_with_list(1, 0x80037FA4); }
 
 // 80037FD0 (): r = List_Tail_80090240 (); while r is not 0, r =
 // Record_CommitPending195_80092528 (r): puts the pending state of the list's records
 // into effect, from the last one back (each call returns the record before it, as the
 // callee's comment in lists_r9c.c has it). Each callee gets r3 only; the other
-// registers are as the one before left them. r3 is left at 0 (declared INT). Caller:
-// 80037EF0 (in 80037D60). Time: 4 before the first call, 1 after it; per record 2 (the
-// test) and 1 before the call; 2 for the last test and 5 at the end.
+// registers are as the one before left them. r3 is left at 0 (declared INT). Frame:
+// 0x10 bytes, no saved register. Caller: 80037EF0 (in 80037D60). Time: 4 before the
+// first call, 1 after it; per record 2 (the test) and 1 before the call; 2 for the last
+// test and 5 at the end.
 void CommitAllPending_80037FD0(void) {
     g_charge(4);
+    uint32_t sp = enter_frame(0x10);
     g_call(LIST_TAIL_80090240);
     g_charge(1);
     while (g_charge(2), g_gpr(3) != 0) {
@@ -182,6 +225,7 @@ void CommitAllPending_80037FD0(void) {
         g_call(COMMIT_PENDING_80092528);
     }
     g_charge(5);
+    g_set_gpr(1, sp);
 }
 
 // 8003D7E0 (p, out) -> 1 when found, else 0: n = Chain1C_FindKind2 (p, out); when n is
@@ -189,17 +233,27 @@ void CommitAllPending_80037FD0(void) {
 // at +0 and +4 and its byte at +8, in that order; when r is 0, 801947A0 (out) is called
 // instead (with r4 = n, as the first callee leaves it; that callee does not read it).
 // What the record is is not known. Caller: 8003D86C (in 8003D85C, below).
-// Time: 8 before the first call, 2 after it; 8 at the end for 0; else 4, then 7 to copy
-// or 2 before the other call, then 1 and 8.
-// NOT LISTED in natives.def: a function it calls can switch threads (801947A0; tools/g_call_check.py), which g_call does not allow.
+// Frame: 0x10 bytes, r31 at +0xC and r30 at +8; r31 = 0 and r30 = out during both
+// calls. Time: 8 before the first call, 2 after it; 8 at the end for 0; else 4, then 7
+// to copy or 2 before the other call, then 1 and 8.
+// 801947A0 can switch threads (tools/g_call_check.py): the frame is the original's, and
+// each block is charged before the call that ends it.
 void Kind2Record28_Copy_8003D7E0(void) {
     uint32_t out = G_ARG(1);
     g_charge(8);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, 0);
+    save_reg(30, frame + 8);
+    g_set_gpr(30, out);
     g_call(CHAIN1C_FIND_KIND2_8003CEF4);
     g_charge(2);
     uint32_t n = g_gpr(3);
     if (n == 0) {
         g_charge(8);
+        load_reg(31, frame + 0xC);
+        load_reg(30, frame + 8);
+        g_set_gpr(1, sp);
         G_RETURN(0);
         return;
     }
@@ -217,17 +271,22 @@ void Kind2Record28_Copy_8003D7E0(void) {
         g_call(CALLEE_801947A0);
     }
     g_charge(1 + 8);
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
     G_RETURN(1);
 }
 
 // 8003D85C (p, unused, out) -> Kind2Record28_Copy_8003D7E0 (p, out): its third argument
 // moved to the second; the result as it comes. No direct caller (called through a
-// pointer, by the call count). Time: 5 before the call, 5 after.
-// NOT LISTED in natives.def: a function it calls can switch threads (8003D7E0; tools/g_call_check.py), which g_call does not allow.
+// pointer, by the call count). Frame: 0x10 bytes, no saved register. Time: 5 before the
+// call, 5 after. 8003D7E0 can switch threads (tools/g_call_check.py).
 void Kind2Record28_CopyArg3_8003D85C(void) {
     g_charge(5);
+    uint32_t sp = enter_frame(0x10);
     g_set_gpr(4, G_ARG(2));
     g_call(KIND2_RECORD28_8003D7E0);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
@@ -238,15 +297,24 @@ void Kind2Record28_CopyArg3_8003D85C(void) {
 // at w + 4) + 0x10) + 4, v); then the word at 803E7CE4 + 4 * (i & 0xFF) (+0xD8 of the
 // globals, a table of words) = v, and r3 is left at 803E7C0C + 4 * (i & 0xFF) (declared
 // INT). Callers: 8003E118 (in 8003E0D0), 80122338 (in 801220C8).
-// Time: 13, then 7 when above; else 1 before the first call, 2 after it, 5 before the
-// second, then 5 and 7.
+// Frame (on both paths): 0x10 bytes, r31 at +0xC and r30 at +8; r31 = v and r30 = i
+// during the calls. Time: 13, then 7 when above; else 1 before the first call, 2 after
+// it, 5 before the second, then 5 and 7.
 void SetEntryWordD8_8003DF2C(void) {
     uint32_t i = G_ARG(0), v = G_ARG(1);
     g_charge(13);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, v);
+    save_reg(30, frame + 8);
+    g_set_gpr(30, i);
     uint32_t limit = g_read8(STATE_803E7C0C + 0xD4);
     uint32_t low = i & 0xFF;
     if (low > limit) {
         g_charge(7);
+        load_reg(31, frame + 0xC);
+        load_reg(30, frame + 8);
+        g_set_gpr(1, sp);
         G_RETURN(low);
         return;
     }
@@ -266,24 +334,33 @@ void SetEntryWordD8_8003DF2C(void) {
     g_charge(5 + 7);
     uint32_t at = STATE_803E7C0C + ((i << 2) & 0x3FC);
     g_write32(at + 0xD8, v);
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
     G_RETURN(at);
 }
 
 // 800406AC () -> ClearWord10_80040618 (803F0B30): the word at 803F0B40 = 0. r3 as the
-// callee leaves it (declared INT). Caller: 8003C250 (in 8003C160). Time: 6, 5.
+// callee leaves it (declared INT). Frame: 0x10 bytes, no saved register. Caller:
+// 8003C250 (in 8003C160). Time: 6, 5.
 void ClearWord10Of0B30_800406AC(void) {
     g_charge(6);
+    uint32_t sp = enter_frame(0x10);
     g_set_gpr(3, RECORD_803F0B30);
     g_call(CLEAR_WORD10_80040618);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
 // 80040734 () -> ClearWord10_80040618 (803F0B58): the word at 803F0B68 = 0. r3 as the
-// callee leaves it (declared INT). Caller: 8003C254 (in 8003C160). Time: 6, 5.
+// callee leaves it (declared INT). Frame: 0x10 bytes, no saved register. Caller:
+// 8003C254 (in 8003C160). Time: 6, 5.
 void ClearWord10Of0B58_80040734(void) {
     g_charge(6);
+    uint32_t sp = enter_frame(0x10);
     g_set_gpr(3, RECORD_803F0B58);
     g_call(CLEAR_WORD10_80040618);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
@@ -296,13 +373,20 @@ void ClearWord10Of0B58_80040734(void) {
 // from the objects that ask for an entry (a reading of the code; what the objects are is
 // not known). r3 is left at 0 (declared INT). Callers: 80040074 (in 80040054), 80043E04
 // and 80043E9C (in 80043DF4).
+// Frame: 0x10 bytes, r31 at +0xC and r30 at +8; r31 = 0 during every call, r30 = i
+// during the first five and the node after the current one during the others.
 // Time: 7; per entry 2 before the call and 5 after; then 5 and 2; per node 2 (the
 // test), 2 and 7, then 3 when the byte is not 0, and 1 before the call when the word is
 // not -1, then 3 and 2 (1 at the end of the list); 2 for the last test and 7 at the end.
 void ResetTable5D8FromList_80043D2C(void) {
     g_charge(7);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, 0);
+    save_reg(30, frame + 8);
     for (int32_t i = 0;;) {
         g_charge(2);
+        g_set_gpr(30, (uint32_t)i);
         g_set_gpr(3, (uint32_t)i);
         g_call(TABLE5D8_ENTRY_ADDRESS_80043CA0);
         g_charge(5);
@@ -326,6 +410,7 @@ void ResetTable5D8FromList_80043D2C(void) {
             uint32_t index = g_read32(x + 0x74);
             if (index != 0xFFFFFFFFu) {
                 g_charge(1);
+                g_set_gpr(30, next);
                 g_set_gpr(3, index);
                 g_set_gpr(4, o);
                 g_call(SET_TABLE5D8_ENTRY_80043CF4);
@@ -342,6 +427,9 @@ void ResetTable5D8FromList_80043D2C(void) {
         }
     }
     g_charge(7);
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
     G_RETURN(0);
 }
 
@@ -352,18 +440,28 @@ void ResetTable5D8FromList_80043D2C(void) {
 // (a reading of the code). r3 is left as the original leaves it: for the last entry
 // (i = 0) the callee's result, or 0 when its record word was 0 (declared INT). Caller:
 // 8003C6C4 (in 8003C624).
+// Frame: 0x20 bytes, r31 at +0x1C, r30 at +0x18, r29 at +0x14; r31 = 0 and r29 = i
+// during every call, r30 = the previous entry's e (as it came, for i = 3) during the
+// first call of an entry and e during the second.
 // Time: 8; per entry 2 before the first call, 4 after it, then with a record 3, 1 (kind
 // 2) or 2, and 1 before the second call, 2 after it, 1 for the store; then 2; 8 at the
 // end.
 void ClearFlagsNotInTable_80043EF0(void) {
     g_charge(8);
+    uint32_t sp = enter_frame(0x20), frame = sp - 0x20;
+    save_reg(31, frame + 0x1C);
+    g_set_gpr(31, 0);
+    save_reg(30, frame + 0x18);
+    save_reg(29, frame + 0x14);
     uint32_t r3 = 0;
     for (int32_t i = 3;;) {
         g_charge(2);
+        g_set_gpr(29, (uint32_t)i);
         g_set_gpr(3, (uint32_t)i);
         g_call(TABLE5D8_ENTRY_ADDRESS_80043CA0);
         g_charge(4);
         uint32_t e = g_gpr(3);
+        g_set_gpr(30, e);
         r3 = g_read32(e);
         if (r3 != 0) {
             g_charge(3);
@@ -391,25 +489,34 @@ void ClearFlagsNotInTable_80043EF0(void) {
             break;
     }
     g_charge(8);
+    load_reg(31, frame + 0x1C);
+    load_reg(30, frame + 0x18);
+    load_reg(29, frame + 0x14);
+    g_set_gpr(1, sp);
     G_RETURN(r3);
 }
 
 // 80046254 (a, b) -> 8004629C (a, b, the word at 805D8578), its result as it comes.
 // Callers: 80035480 (in 80035434), 80095628 (in 8009536C), 80095E84 (in 80095C3C).
-// Time: 5 before the call, 5 after.
+// Frame: 0x10 bytes, no saved register. Time: 5 before the call, 5 after.
 void Call8004629CWith8578_80046254(void) {
     g_charge(5);
+    uint32_t sp = enter_frame(0x10);
     g_set_gpr(5, g_read32(WORD_805D8578));
     g_call(CALLEE_8004629C);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
 // 80046278 (a, b) -> 8004629C (a, b, the word at 805D8574), its result as it comes.
-// Caller: 8003537C (in 800351D4). Time: 5 before the call, 5 after.
+// Caller: 8003537C (in 800351D4). Frame: 0x10 bytes, no saved register. Time: 5 before
+// the call, 5 after.
 void Call8004629CWith8574_80046278(void) {
     g_charge(5);
+    uint32_t sp = enter_frame(0x10);
     g_set_gpr(5, g_read32(WORD_805D8574));
     g_call(CALLEE_8004629C);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
@@ -417,10 +524,12 @@ void Call8004629CWith8574_80046278(void) {
 // Word30ByKind_TwoBitField_8004A3FC (a, w, with r5 as it came), its result as it comes.
 // r4 is w on both paths. Callers: 8004461C (in 800445F4), 80045508 (in 800453B4),
 // 80045BD0 (in 80045ACC), 80045E14 (in 80045DA4), 8004637C (in 8004629C).
+// Frame (on both paths): 0x10 bytes, no saved register.
 // Time: 7; then 1 + 1 + 5 around the call, or 1 + 5 for 3.
 void StateOfWord14_800464E0(void) {
     uint32_t b = G_ARG(1);
     g_charge(7);
+    uint32_t sp = enter_frame(0x10);
     uint32_t w = g_read32(g_read32(b + 4) + 0x14);
     g_set_gpr(4, w);
     if (w != 0) {
@@ -431,14 +540,17 @@ void StateOfWord14_800464E0(void) {
         g_charge(1 + 5);
         G_RETURN(3);
     }
+    g_set_gpr(1, sp);
 }
 
 // 80046670 (): when the byte at 805D70F8 is FF (not set yet), it becomes the low byte of
 // CountUp805D84E0ClearFirst_800306E8 (), and r3 is left at that callee's result; else
 // nothing, and r3 is left as it came (declared INT). Caller: 8003C11C (in 8003C0D0).
+// Frame (on both paths): 0x10 bytes, no saved register.
 // Time: 6; then 1 before the call and 1 after it; 5 at the end.
 void TakeCountOnce70F8_80046670(void) {
     g_charge(6);
+    uint32_t sp = enter_frame(0x10);
     if (g_read8(BYTE_805D70F8) == 0xFF) {
         g_charge(1);
         g_call(COUNT_UP_800306E8);
@@ -446,6 +558,7 @@ void TakeCountOnce70F8_80046670(void) {
         g_write8(BYTE_805D70F8, (uint8_t)g_gpr(3));
     }
     g_charge(5);
+    g_set_gpr(1, sp);
 }
 
 // 80048928 (p): nothing when the word at (the word at p + 0xC) + 0x68 is 0 (r3 is then
@@ -458,8 +571,9 @@ void TakeCountOnce70F8_80046670(void) {
 // at 805DA1D8 (0.0) and 805DA200 (-1.0). Axes of a reset orientation, perhaps (a
 // guess). r3 is left as the last callee leaves it (p; declared INT). Float registers:
 // before each of the last three calls f1 and f0 hold 0.0 and -1.0, -1.0 and 0.0, 0.0
-// and -1.0 (both halves, as lfs leaves them); the callees do not change them. The
-// original saves r31 in its frame (not reproduced). Callers: 800325C4 (in 80032234),
+// and -1.0 (both halves, as lfs leaves them); the callees do not change them. Frame (on
+// both paths): 0x20 bytes, r31 at +0x1C, r31 = p during the calls; the three fills are
+// the three bl of 80003100 (g_call_from). Callers: 800325C4 (in 80032234),
 // 80032AFC (in 80032688), 80048900 (in 80048860), 800F5F04 (in 800F5EA0), 800F68D4 (in
 // 800F67E4), 800F9548 (in 800F9524).
 // Time: 9, then 6 at the end for nothing; else 4 before each fill, 8 before each
@@ -467,21 +581,25 @@ void TakeCountOnce70F8_80046670(void) {
 void ResetBlocksAndAxes_80048928(void) {
     uint32_t p = G_ARG(0);
     g_charge(9);
+    uint32_t sp = enter_frame(0x20), frame = sp - 0x20, temp = frame + 8;
+    save_reg(31, frame + 0x1C);
+    g_set_gpr(31, p);
     uint32_t q = g_read32(p + 0xC);
     g_set_gpr(3, q);
     if (g_read32(q + 0x68) == 0) {
         g_charge(6);
+        load_reg(31, frame + 0x1C);
+        g_set_gpr(1, sp);
         return;
     }
-    uint32_t sp = g_gpr(1), frame = sp - 0x20, temp = frame + 8;
-    g_set_gpr(1, frame);  // the callees' frames go below the temporary
-    static const uint32_t fills[3][2] = {{0x78, 0x60}, {0xD8, 0x60}, {0x138, 0x20}};
+    static const uint32_t fills[3][3] = {
+        {0x78, 0x60, 0x80048958}, {0xD8, 0x60, 0x80048968}, {0x138, 0x20, 0x80048978}};
     for (int k = 0; k < 3; k++) {
         g_charge(4);
         g_set_gpr(3, p + fills[k][0]);
         g_set_gpr(4, 0);
         g_set_gpr(5, fills[k][1]);
-        g_call(FILL_80003100);
+        g_call_from(FILL_80003100, fills[k][2]);
     }
     uint32_t zero, minus_one;
 
@@ -521,8 +639,9 @@ void ResetBlocksAndAxes_80048928(void) {
     g_set_gpr(4, temp);
     g_call(SET_VEC170_80048EF4);
 
-    g_set_gpr(1, sp);
     g_charge(6);
+    load_reg(31, frame + 0x1C);
+    g_set_gpr(1, sp);
 }
 
 // 80048C84 (p): once: when bit 0 of the byte at p + 0x74 is clear, it is set and 0x7C
@@ -530,13 +649,16 @@ void ResetBlocksAndAxes_80048928(void) {
 // written before the two words are read). r3 is left at that byte when the bit was
 // already set, else as the callee leaves it (declared INT). A first-use copy of a
 // default block, perhaps (a guess). 14 callers, all in 800F57C0-80100E18.
+// Frame (on both paths): 0x10 bytes, no saved register.
 // Time: 7, then 5 when set; else 6 before the call and 5 after.
 void CopyDefaultsOnce_80048C84(void) {
     uint32_t p = G_ARG(0);
     g_charge(7);
+    uint32_t sp = enter_frame(0x10);
     uint32_t flags = g_read8(p + 0x74);
     if (flags & 1) {
         g_charge(5);
+        g_set_gpr(1, sp);
         G_RETURN(flags);
         return;
     }
@@ -546,16 +668,23 @@ void CopyDefaultsOnce_80048C84(void) {
     g_set_gpr(4, g_read32(p + 4));
     g_set_gpr(5, 0x7C);
     g_call(COPY_800031EC);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
 // (p, v): 800031EC (p + to, p + to + 0xC, 0x54), which moves a history of 0x54 bytes
 // down by one 12-byte entry (to and from overlap; a guess from the offsets), then the
 // three words at v to p + to + 0x54, word by word. r3 as the callee leaves it (declared
-// INT). Time: 11 before the call, 13 after.
+// INT). Frame: 0x10 bytes, r31 at +0xC and r30 at +8; r31 = v and r30 = p during the
+// call. Time: 11 before the call, 13 after.
 static void shift_down_and_append(uint32_t to) {
     uint32_t p = G_ARG(0), v = G_ARG(1);
     g_charge(11);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, v);
+    save_reg(30, frame + 8);
+    g_set_gpr(30, p);
     g_set_gpr(3, p + to);
     g_set_gpr(4, p + to + 0xC);
     g_set_gpr(5, 0x54);
@@ -563,6 +692,9 @@ static void shift_down_and_append(uint32_t to) {
     g_charge(13);
     for (uint32_t k = 0; k < 12; k += 4)
         g_write32(p + to + 0x54 + k, g_read32(v + k));
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
 }
 
 // 80049148 (p, v): the block at p + 0x78 (above). Caller: 800F5FA0 (in 800F5EA0).
@@ -571,19 +703,27 @@ void ShiftDownAppend78_80049148(void) { shift_down_and_append(0x78); }
 void ShiftDownAppendD8_800491A4(void) { shift_down_and_append(0xD8); }
 
 // 80049200 (p; f1): 800031EC (p + 0x138, p + 0x13C, 0x1C), moving seven words down by
-// one, then the single at p + 0x154 = f1 as it came (its bits picked as stfs does; f1
-// is read before the call: the original keeps it in f31, which it saves in its frame
-// and restores, so f31 is left unchanged). r3 as the callee leaves it (declared INT).
-// Float registers: none changed by this function. Caller: 800F5FE4 (in 800F5EA0).
-// Time: 11 before the call, 8 after.
+// one, then the single at p + 0x154 = f1 as it came (its bits picked as stfs does).
+// r3 as the callee leaves it (declared INT). Frame: 0x20 bytes, f31 at +0x18 (8 bytes)
+// and r31 at +0x14; f31 = f1 (its first half, as fmr) and r31 = p during the call, both
+// put back afterwards, so no float register is changed by this function. Caller:
+// 800F5FE4 (in 800F5EA0). Time: 11 before the call, 8 after.
 void ShiftDownAppendFloat138_80049200(void) {
     uint32_t p = G_ARG(0);
-    double f = g_fpr(1);
     g_charge(11);
+    uint32_t sp = enter_frame(0x20), frame = sp - 0x20;
+    save_fpr(31, frame + 0x18);
+    double f = g_fpr(1);
+    g_set_fpr(31, f);
+    save_reg(31, frame + 0x14);
+    g_set_gpr(31, p);
     g_set_gpr(3, p + 0x138);
     g_set_gpr(4, p + 0x13C);
     g_set_gpr(5, 0x1C);
     g_call(COPY_800031EC);
     g_charge(8);
-    g_write32(p + 0x154, store_single_bits(f));
+    g_write32(p + 0x154, store_single_bits(g_fpr(31)));
+    load_fpr(31, frame + 0x18);
+    load_reg(31, frame + 0x14);
+    g_set_gpr(1, sp);
 }

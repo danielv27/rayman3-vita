@@ -4,8 +4,10 @@
 //
 // Time (docs/NATIVE.md, "A function that calls other functions"): each function's own
 // blocks only, as the generated code charges them; the block with the call is charged
-// before it, and the callee passes its own time. The stack frames (and the save of
-// r31) are not reproduced: no temporary in them goes to a callee.
+// before it, and the callee passes its own time. Each function builds the original's
+// stack frame around its calls (since round 12; docs/NATIVE.md, "The stack frame"):
+// the back chain, the return address at sp + 4, r31 saved in its slot and holding
+// during the calls what the original has in it, r1 at the frame.
 #include <string.h>
 
 #include "guest/guest.h"
@@ -22,6 +24,36 @@ enum {
     ONE_256TH_805DBB68 = 0x805DBB68,           // the single 1/256 (.sdata2)
     TABLE_805C67E8 = 0x805C67E8,               // 16-byte entries of four floats
 };
+
+// The original's stack frame (docs/NATIVE.md, "The stack frame"), as open_frame and
+// close_frame in calls_r11k.c.
+typedef struct {
+    uint32_t sp;        // the caller's r1
+    uint32_t frame;     // sp - size
+    int first;          // first saved register (r14-r31), 32 when none
+    uint32_t saved[18]; // their values on entry
+} Frame;
+
+// stwu r1, -size(r1); the return address at sp + 4; registers first..31 saved at
+// frame + at, upwards; r1 = the frame.
+static void open_frame(Frame *f, uint32_t size, int first, uint32_t at) {
+    f->sp = g_gpr(1);
+    f->frame = f->sp - size;
+    f->first = first;
+    g_write32(f->frame, f->sp);
+    g_write32(f->sp + 4, g_lr());
+    for (int r = first; r < 32; r++) {
+        f->saved[r - first] = g_gpr(r);
+        g_write32(f->frame + at + 4 * (uint32_t)(r - first), f->saved[r - first]);
+    }
+    g_set_gpr(1, f->frame);
+}
+
+// The saved registers and r1 back as they came.
+static void close_frame(const Frame *f) {
+    for (int r = f->first; r < 32; r++) g_set_gpr(r, f->saved[r - f->first]);
+    g_set_gpr(1, f->sp);
+}
 
 // lfs: a single widened to double exactly; a NaN keeps its payload. As load_single in
 // float_fields_r2e.c.
@@ -55,11 +87,15 @@ static void store_float(uint32_t addr, float value) {
 // 8013A6F4 (p) -> 1 or 0: calls GetHalf5A_8013A0A8 (p) first, whatever p is; returns 1
 // when p is not null and bits 2 and 3 (mask 0xC) of that halfword are both set, else
 // 0. Caller: 80160460 (the only direct one). Time: 6 before the call; after it 9 for a
-// null p, 13 for 1, 12 for 0.
+// null p, 13 for 1, 12 for 0. Frame 0x10: r31 saved at +0xC, r31 = p during the call.
 void Half5AHasBits0C_8013A6F4(void) {
     uint32_t p = G_ARG(0);
+    Frame f;
     g_charge(6);
+    open_frame(&f, 0x10, 31, 0xC);
+    g_set_gpr(31, p);
     g_call(GET_HALF_5A_8013A0A8);
+    close_frame(&f);
     uint32_t half = g_gpr(3);
     if (p == 0) {
         g_charge(9);
@@ -89,19 +125,26 @@ void FloatAt5A6D0_8013AA94(void) {
 // the other argument registers are passed on as they come. 10 direct callers, the
 // first 80032C70; those read in the scripted run do not read r3 afterwards, but r3 is
 // left as the callee leaves it anyway, as in the original. Time: 4 before the call, 5
-// after.
+// after. Frame 0x10: back chain and return address.
 void CallSetWord805D9330_8013EE58(void) {
+    Frame f;
     g_charge(4);
+    open_frame(&f, 0x10, 32, 0);
     g_call(SET_WORD_805D9330_8013B338);
+    close_frame(&f);
     g_charge(5);
 }
 
 // 8018AB40 (out, tree, key) -> out: calls TreeFind_8018A29C with the arguments as they
 // come and returns its result. Callers (all direct): 801881E4, 80188384. Time: 6 before
-// the call, 6 after.
+// the call, 6 after. Frame 0x10: r31 saved at +0xC, r31 = out during the call.
 void CallTreeFind_8018AB40(void) {
+    Frame f;
     g_charge(6);
+    open_frame(&f, 0x10, 31, 0xC);
+    g_set_gpr(31, G_ARG(0));
     g_call(TREE_FIND_8018A29C);
+    close_frame(&f);
     g_charge(6);
 }
 
@@ -109,9 +152,13 @@ void CallTreeFind_8018AB40(void) {
 // with r5 still holding key; then StoreWordReturnSelf_8018D6E4 (out, node) as it comes,
 // called with the other registers as the first callee leaves them. Caller: 8018D940
 // (the only direct one). Time: 8 before the first call, 3 before the second, 6 after.
+// Frame 0x10: r31 saved at +0xC, r31 = out during the calls.
 void LowerBoundToOut_8018DA10(void) {
     uint32_t out = G_ARG(0), tree = G_ARG(1), key = G_ARG(2);
+    Frame f;
     g_charge(8);
+    open_frame(&f, 0x10, 31, 0xC);
+    g_set_gpr(31, out);
     g_set_gpr(3, tree);
     g_set_gpr(4, key);
     g_call(TREE_LOWER_BOUND_8018DA50);
@@ -120,6 +167,7 @@ void LowerBoundToOut_8018DA10(void) {
     g_set_gpr(4, node);
     g_set_gpr(3, out);
     g_call(STORE_WORD_RETURN_SELF_8018D6E4);
+    close_frame(&f);
     g_charge(6);
 }
 

@@ -6,8 +6,10 @@
 //
 // Time (docs/NATIVE.md, "A function that calls other functions"): each function's own
 // blocks only, as the generated code charges them; the block with a call is charged before
-// it, and the callee passes its own time. Stack frames and the saves of r28-r31 are not
-// reproduced (no temporary's address goes to a callee). Each callee gets the argument
+// it, and the callee passes its own time. The functions that call others build the
+// original's stack frame around their calls (back chain, return address, saved registers
+// in their slots, the callee-saved registers holding during each call what the original
+// has in them; docs/NATIVE.md, "The stack frame"); each comment says which. Each callee gets the argument
 // registers the original sets and the others as they stand. Callers named are every
 // direct `bl` site (tools/blocks.py --callers).
 #include <string.h>
@@ -43,6 +45,21 @@ enum {
     ZERO_805D9FB0 = 0x805D9FB0,                  // the single 0.0 (.sdata2, r2 - 0x7A30)
 };
 
+// The prologue's stwu and saved return address: the back chain at sp - size, g_lr() at
+// sp + 4, r1 lowered to the frame. Returns the caller's sp, which the epilogue puts back
+// in r1.
+static uint32_t enter_frame(uint32_t size) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - size);
+    return sp;
+}
+
+// stw rN to its slot / lwz rN back from it.
+static void save_reg(int n, uint32_t slot) { g_write32(slot, g_gpr(n)); }
+static void load_reg(int n, uint32_t slot) { g_set_gpr(n, g_read32(slot)); }
+
 // lfs: a single widened to double exactly; a NaN keeps its payload. As load_single in
 // small_fields_r8f.c.
 static double load_single(uint32_t addr) {
@@ -61,11 +78,12 @@ static double load_single(uint32_t addr) {
 
 // 80029358 (p, r4, r5, r6, out): the halfwords at out, 805D84CC and 805D84CE are set to
 // 0, then, when p is not null, 800291CC is called with the word at p and r4-r10 as they
-// came. r3 is left at p (0) or as the call leaves it. Caller: 8002F6B0. Time: 9; 2 before
-// the call; 5.
+// came. r3 is left at p (0) or as the call leaves it. Frame (on both paths): 0x10 bytes,
+// no saved register. Caller: 8002F6B0. Time: 9; 2 before the call; 5.
 void ClearThenCall800291CC_80029358(void) {
     uint32_t p = G_ARG(0), out = G_ARG(4);
     g_charge(9);
+    uint32_t sp = enter_frame(0x10);
     g_write16(out, 0);
     g_write16(HALF_805D84CC, 0);
     g_write16(HALF_805D84CE, 0);
@@ -75,13 +93,16 @@ void ClearThenCall800291CC_80029358(void) {
         g_call(CALLEE_800291CC);
     }
     g_charge(5);
+    g_set_gpr(1, sp);
 }
 
 // 800295D0 (p, r4, r5, r6, r7, out): as 80029358, with out in r8 and 80029424 called.
-// Callers: 80027834, 80028598. Time: 9; 2 before the call; 5.
+// Frame (on both paths): 0x10 bytes, no saved register. Callers: 80027834, 80028598.
+// Time: 9; 2 before the call; 5.
 void ClearThenCall80029424_800295D0(void) {
     uint32_t p = G_ARG(0), out = G_ARG(5);
     g_charge(9);
+    uint32_t sp = enter_frame(0x10);
     g_write16(out, 0);
     g_write16(HALF_805D84CC, 0);
     g_write16(HALF_805D84CE, 0);
@@ -91,6 +112,7 @@ void ClearThenCall80029424_800295D0(void) {
         g_call(CALLEE_80029424);
     }
     g_charge(5);
+    g_set_gpr(1, sp);
 }
 
 // 8002CA7C (a, b, c, d, e, f, g, h, plus a ninth argument on the stack) fills the record
@@ -100,13 +122,17 @@ void ClearThenCall80029424_800295D0(void) {
 // signed halfwords at a, d, a + 2 and d + 2 are all non-zero, calls 8002C9B8 with the
 // record and r4-r10 as they came. That a and d hold a width and a height (two rectangles
 // or images) is a guess from the tests. r3 is left at a, or as the call leaves it.
-// Callers: 800351BC, 800353C0, 800358A0. Time: 21; then 2, 3, 3, 3 and 3 for the tests
-// passed; 1 when the last fails, 2 before the call; 6.
+// Frame (on every path): 0x10 bytes, r31 at +0xC, r31 = the ninth argument's byte
+// during the call. Callers: 800351BC, 800353C0, 800358A0. Time: 21; then 2, 3, 3, 3 and
+// 3 for the tests passed; 1 when the last fails, 2 before the call; 6.
 void FillParams803DC4F4_8002CA7C(void) {
     uint32_t a = G_ARG(0), b = G_ARG(1), c = G_ARG(2), d = G_ARG(3);
     uint32_t e = G_ARG(4), f = G_ARG(5), g = G_ARG(6), h = G_ARG(7);
     g_charge(21);
-    uint8_t ninth = g_read8(g_gpr(1) + 0xB);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    uint8_t ninth = g_read8(sp + 0xB);
+    g_set_gpr(31, ninth);
     g_write8(PARAMS_803DC4F4 + 0x68, (uint8_t)h);
     g_write8(PARAMS_803DC4F4 + 0x69, ninth);
     g_write32(PARAMS_803DC4F4 + 0x6C, a);
@@ -141,6 +167,8 @@ void FillParams803DC4F4_8002CA7C(void) {
     g_call(USE_PARAMS_8002C9B8);
 out:
     g_charge(6);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
 }
 
 // 8002D24C (p) resets a record: the n halfwords of the array at the word at p + 0xC (n
@@ -203,10 +231,11 @@ void SetWord805D84E4_800306E0(void) {
 
 // 80030AB8 (): when the byte at 805D7010 is 0xFF, it is set to the low byte of
 // CountUp805D84E0ClearFirst_800306E8 (); then the byte at 805D84E8 = 0xFF. r3 is left as
-// it came, or as the call leaves it. Caller: 8003C118. Time: 6; 1 before the call and 1
-// after; 7.
+// it came, or as the call leaves it. Frame (on both paths): 0x10 bytes, no saved
+// register. Caller: 8003C118. Time: 6; 1 before the call and 1 after; 7.
 void InitByte805D7010_80030AB8(void) {
     g_charge(6);
+    uint32_t sp = enter_frame(0x10);
     if (g_read8(BYTE_805D7010) == 0xFF) {
         g_charge(1);
         g_call(COUNT_UP_800306E8);
@@ -215,6 +244,7 @@ void InitByte805D7010_80030AB8(void) {
     }
     g_charge(7);
     g_write8(BYTE_805D84E8, 0xFF);
+    g_set_gpr(1, sp);
 }
 
 // 80030AF8 () -> 80240078: the word at +0x10 of each of the 20 records of 0x50 bytes at
@@ -229,10 +259,11 @@ void ClearTable80240078_80030AF8(void) {
 // 8003107C () -> 0: for each p of the chain that Global803E8204_80030F5C () starts and
 // Chain_FirstMarked10_80030F6C (p, 0, with r5 = o as the original leaves it) continues, sets bit 0x40 of the byte at o + 0x29, o
 // being the word at (the word at (the word at p + 0xC) + 4) + 4. Caller: 8003C24C.
-// Time: 4 before the first call; 1; for each p 2 (the test) and 8 before the call; 2 and
-// 5 at the end.
+// Frame: 0x10 bytes, no saved register. Time: 4 before the first call; 1; for each p 2
+// (the test) and 8 before the call; 2 and 5 at the end.
 void MarkChainObjects_8003107C(void) {
     g_charge(4);
+    uint32_t sp = enter_frame(0x10);
     g_call(GLOBAL_803E8204_80030F5C);
     g_charge(1);
     for (;;) {
@@ -248,6 +279,7 @@ void MarkChainObjects_8003107C(void) {
         g_call(CHAIN_FIRST_MARKED10_80030F6C);
     }
     g_charge(5);
+    g_set_gpr(1, sp);
 }
 
 // 80031BD8 () walks n entries (n the word at 801FA418) of two arrays at once: words w at
@@ -262,21 +294,32 @@ void MarkChainObjects_8003107C(void) {
 // or the last call's result. Caller: 80037110. Time: 14; for each entry 2 (the test) and
 // 4, then 3 and 3 for the tests on q passed; byte 7: 7, then 2 before the call; then 3,
 // and for the bit set 2 before the call of 80058C64, 2 after, 2 before the call of
-// 8003FD3C; then 3, and 2 more for a null w; 2; 2 and 9 at the end.
-// NOT LISTED in natives.def: a function it calls can switch threads (8003FD3C; tools/g_call_check.py), which g_call does not allow.
+// 8003FD3C; then 3, and 2 more for a null w; 2; 2 and 9 at the end. Frame: 0x20 bytes,
+// r31 at +0x1C, r30 at +0x18, r29 at +0x14, r28 at +0x10; during the calls r31 = o, r30
+// = the address of w, r29 = the end of the words and r28 = r. 8003FD3C can switch
+// threads (tools/g_call_check.py).
 void WalkObjectRecords_80031BD8(void) {
     g_charge(14);
+    uint32_t sp = enter_frame(0x20), frame = sp - 0x20;
+    save_reg(31, frame + 0x1C);
+    save_reg(30, frame + 0x18);
+    save_reg(29, frame + 0x14);
+    save_reg(28, frame + 0x10);
     uint32_t count = g_read32(LIST_COUNT_801FA418);
     g_set_gpr(3, LIST_COUNT_801FA418);
     uint32_t w_at = g_read32(LIST_COUNT_801FA418 + 0x18);
     uint32_t r = g_read32(LIST_COUNT_801FA418 + 0x10);
     uint32_t w_end = w_at + (count << 2);
+    g_set_gpr(29, w_end);
     for (;;) {
         g_charge(2);
         if (!(w_at < w_end))
             break;
         g_charge(4);
+        g_set_gpr(30, w_at);
+        g_set_gpr(28, r);
         uint32_t o = g_read32(r + 4);
+        g_set_gpr(31, o);
         uint32_t q = g_read32(o + 4);
         g_set_gpr(4, q);
         if (q == 0)
@@ -316,14 +359,23 @@ void WalkObjectRecords_80031BD8(void) {
         w_at += 4;
     }
     g_charge(9);
+    load_reg(31, frame + 0x1C);
+    load_reg(30, frame + 0x18);
+    load_reg(29, frame + 0x14);
+    load_reg(28, frame + 0x10);
+    g_set_gpr(1, sp);
 }
 
 // 80031CBC (x, y) -> 1 when y is not null and LookupTable801FA430_80031D00 (x, with y
 // still in r4) is y, else 0. Caller: 80105370. Time: 6; 2 for a null y; else 1 before
-// the call, 3 after; 6.
+// the call, 3 after; 6. Frame (on both paths): 0x10 bytes, r31 at +0xC, r31 = y during
+// the call.
 void LookupIs_80031CBC(void) {
     uint32_t y = G_ARG(1);
     g_charge(6);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, y);
     uint32_t result;
     if (y == 0) {
         g_charge(2);
@@ -335,6 +387,8 @@ void LookupIs_80031CBC(void) {
         result = g_gpr(3) == y ? 1 : 0;
     }
     g_charge(6);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
     G_RETURN(result);
 }
 
@@ -450,11 +504,12 @@ void SetFlagByKind_800320A8(void) {
 // depth, the word at 805D84F8, is incremented). The callee gets r4 = 803E5BC0, r5 = the
 // new depth, r6 = the old one and r7 = the state pushed, as the original leaves them.
 // That 80032BCC switches the game between modes is a guess. Callers: 8005F1E4, 8005F1F0,
-// 8005F224, 80137BB8. Time: 13 before the call, 5 after.
-// NOT LISTED in natives.def: a function it calls can switch threads (80032BCC; tools/g_call_check.py), which g_call does not allow.
+// 8005F224, 80137BB8. Frame: 0x10 bytes, no saved register. Time: 13 before the call, 5
+// after. 80032BCC can switch threads (tools/g_call_check.py).
 void PushStateAndSet_80032D0C(void) {
     uint32_t state = G_ARG(0) & 0xFFFF;
     g_charge(13);
+    uint32_t sp = enter_frame(0x10);
     uint32_t depth = g_read32(STATE_DEPTH_805D84F8);
     uint32_t current = g_read32(STATE_805D84F4);
     g_write32(STATE_DEPTH_805D84F8, depth + 1);
@@ -465,6 +520,7 @@ void PushStateAndSet_80032D0C(void) {
     g_set_gpr(6, depth);
     g_set_gpr(7, current);
     g_call(SET_STATE_80032BCC);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
@@ -473,15 +529,18 @@ void PushStateAndSet_80032D0C(void) {
 // The callee gets r4 = the new depth, as the original leaves it. Callers: 19 (80046EB8,
 // 80047858, 80047A14, 8004A9E0, 8004D294, 8004DD40, 8005C1A0, 8008CD14, 8008CE40,
 // 8008CF7C, 8008D2E4, 8008D41C, 8008D448, 8008D6F0, 8008D828, 8008D854, 8008DF7C,
-// 8008E33C, 80137BD8). Time: 12 before the call, 5 after.
+// 8008E33C, 80137BD8). Frame: 0x10 bytes, no saved register. Time: 12 before the call,
+// 5 after. 80032BCC can switch threads (tools/g_call_check.py).
 void PopState_80032D50(void) {
     g_charge(12);
+    uint32_t sp = enter_frame(0x10);
     uint32_t depth = g_read32(STATE_DEPTH_805D84F8) - 1;
     g_write32(STATE_DEPTH_805D84F8, depth);
     uint32_t state = g_read32(STATE_STACK_803E5BC0 + (depth << 2)) & 0xFFFF;
     g_set_gpr(3, state);
     g_set_gpr(4, depth);
     g_call(SET_STATE_80032BCC);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 

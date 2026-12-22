@@ -464,7 +464,8 @@ void Call80096A9CWithByte28_800374A8(void) {
 // is 2. r3 is left as the original leaves it (declared INT): the record pointer read
 // when it returns early, else the last result of Field14OrNull_8009681C. Frame 0x20:
 // r28-r31 saved at sp - 0x10..sp - 4; during the calls r28 = q, r31 = the record being
-// looked at, r30 = the next outer record, r29 = the next inner one. Callers: 8003761C,
+// looked at, r30 = the next outer record, r29 = the next inner one; each of the four
+// calls of Field14OrNull_8009681C names its own bl (g_call_from). Callers: 8003761C,
 // 80037624 (in 800375AC). Time: 11 before the first call, 2; per outer pass 2 for the
 // test, 3, then 3 + 1 around the next call when word 0 is not 2, else 5 (and 9 at the end
 // when the byte is 0), 3 before the inner chain's first call, 2, per inner pass 2, 3, (4
@@ -482,7 +483,7 @@ void WalkChainCall80096A9C_800374D8(void) {
     uint32_t r31 = g_read32(q + 8);
     g_set_gpr(31, r31);
     g_set_gpr(3, r31);
-    g_call(FIELD14_OR_NULL_8009681C);
+    g_call_from(FIELD14_OR_NULL_8009681C, 0x80037500);
     uint32_t r30 = g_gpr(3);
     g_set_gpr(30, r30);
     g_charge(2);
@@ -502,7 +503,7 @@ void WalkChainCall80096A9C_800374D8(void) {
             r31 = g_read32(r31 + 8);
             g_set_gpr(31, r31);
             g_set_gpr(3, r31);
-            g_call(FIELD14_OR_NULL_8009681C);
+            g_call_from(FIELD14_OR_NULL_8009681C, 0x80037534);
             uint32_t r29 = g_gpr(3);
             g_set_gpr(29, r29);
             g_charge(2);
@@ -521,7 +522,7 @@ void WalkChainCall80096A9C_800374D8(void) {
                 r31 = r29;
                 g_set_gpr(31, r31);
                 g_set_gpr(3, r29);
-                g_call(FIELD14_OR_NULL_8009681C);
+                g_call_from(FIELD14_OR_NULL_8009681C, 0x80037564);
                 g_charge(1);
                 r29 = g_gpr(3);
                 g_set_gpr(29, r29);
@@ -531,7 +532,7 @@ void WalkChainCall80096A9C_800374D8(void) {
         r31 = r30;
         g_set_gpr(31, r31);
         g_set_gpr(3, r30);
-        g_call(FIELD14_OR_NULL_8009681C);
+        g_call_from(FIELD14_OR_NULL_8009681C, 0x8003757C);
         g_charge(1);
         r30 = g_gpr(3);
         g_set_gpr(30, r30);

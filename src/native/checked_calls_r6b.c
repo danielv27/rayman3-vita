@@ -3,8 +3,11 @@
 //
 // Time (docs/NATIVE.md, "A function that calls other functions"): each function's own
 // blocks only, as the generated code charges them; the block with the call is charged
-// before it, and the callee passes its own time. The stack frames (and the save of r31
-// in 8013A740) are not reproduced: no temporary in them goes to a callee.
+// before it, and the callee passes its own time. Each builds the original's stack frame
+// (docs/NATIVE.md, "The stack frame") on every path, also on one that makes no call:
+// 0x10 bytes, the back chain at sp - 0x10 and the return address at sp + 4; 8013A740
+// also saves r31 at sp - 4 and holds p in it during the call. r1 is at the frame during
+// the calls and back on every return.
 #include "guest/guest.h"
 #include "native.h"
 
@@ -16,6 +19,16 @@ enum {
     LIMIT_803E7C78 = 0x803E7C78,              // a word (.data), +0x6C of 803E7C0C
 };
 
+// The prologue's stwu and saved return address: the back chain at sp - size, g_lr() at
+// sp + 4, r1 lowered to the frame. Returns the caller's sp. As in calls_r11d.c.
+static uint32_t enter_frame(uint32_t size) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - size);
+    return sp;
+}
+
 // 800EEA9C (row) -> 4 or 1: v = Record68_RowWord_801336B4 (0, row); returns 1 when the
 // word at 803E7C78 is below v (unsigned), else 4, as a byte. No direct caller in the
 // binary (reached through a pointer). What the word and the row are is not known.
@@ -23,9 +36,11 @@ enum {
 void RowWordAboveLimit_800EEA9C(void) {
     uint32_t row = G_ARG(0);
     g_charge(6);
+    uint32_t sp = enter_frame(0x10);
     g_set_gpr(3, 0);
     g_set_gpr(4, row);
     g_call(RECORD68_ROW_WORD_801336B4);
+    g_set_gpr(1, sp);
     uint32_t v = g_gpr(3);
     if (g_read32(LIMIT_803E7C78) >= v) {
         g_charge(12);
@@ -44,21 +59,25 @@ void RowWordAboveLimit_800EEA9C(void) {
 void ValueByType_800F05F0(void) {
     uint32_t p = G_ARG(0);
     g_charge(7);
+    uint32_t sp = enter_frame(0x10);
     int32_t type = (int32_t)g_read32(p + 0xC);
     if (type == 9) {
         g_charge(8);
         G_RETURN(g_read32(p + 0));
+        g_set_gpr(1, sp);
         return;
     }
     if (type != 0x24) {
         g_charge(8);
         G_RETURN(0);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(4);
     g_set_gpr(3, g_read32(p + 0));
     g_set_gpr(4, 0);
     g_call(LOOKUP_BY_ID_800466A0);
+    g_set_gpr(1, sp);
     g_charge(7);
 }
 
@@ -69,19 +88,23 @@ void ValueByType_800F05F0(void) {
 // after it.
 void FindInList18Checked_80138C8C(void) {
     uint32_t p = G_ARG(0);
+    uint32_t sp = enter_frame(0x10);
     if (p == 0) {
         g_charge(11);
         G_RETURN(0xFFFFFFFFu);
+        g_set_gpr(1, sp);
         return;
     }
     if (G_ARG(1) == 0) {
         g_charge(13);
         G_RETURN(0xFFFFFFFFu);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(9);
     g_set_gpr(3, g_read32(p + 0x18));
     g_call(LIST_FIND_VALUE_80137A00);
+    g_set_gpr(1, sp);
     g_charge(6);
 }
 
@@ -92,7 +115,13 @@ void FindInList18Checked_80138C8C(void) {
 void Half5AHasBits14_8013A740(void) {
     uint32_t p = G_ARG(0);
     g_charge(6);
+    uint32_t saved31 = g_gpr(31);
+    uint32_t sp = enter_frame(0x10);
+    g_write32(sp - 4, saved31);
+    g_set_gpr(31, p);
     g_call(GET_HALF_5A_8013A0A8);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     uint32_t h = g_gpr(3);
     if (p == 0) {
         g_charge(9);

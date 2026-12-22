@@ -24,22 +24,37 @@ enum {
 // (i & 0xFF) * 0xC. The calls are made again rather than their result kept, as the
 // original does. Time: 9, call, 2, call, 3; then, byte not 0, 2, call, 2, call, 2; byte
 // 0, 2, call, 2, call, 1; then 19. 36 direct callers in 800EE82C-800F23C8.
+// The original's frame (docs/NATIVE.md, "The stack frame"): 0x10 bytes, the back chain,
+// the return address at sp + 4, r31 and r30 saved at sp - 4 and sp - 8 and holding obj
+// and i during the four calls; each call named by its site, the second pair being on
+// one of two branches.
 void Record68_RowWord_801336B4(void) {
     uint32_t i = G_ARG(0), obj = G_ARG(1);
     g_charge(9);
+    uint32_t sp = g_gpr(1), saved30 = g_gpr(30), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(31, obj);
+    g_write32(sp - 8, saved30);
+    g_set_gpr(30, i);
+    g_set_gpr(1, sp - 0x10);
     g_set_gpr(3, obj);
-    g_call(GET_WORD4_8006C4CC);
+    g_call_from(GET_WORD4_8006C4CC, 0x801336D4);
     g_charge(2);
     g_set_gpr(3, g_read32(g_gpr(3) + 0xC));
-    g_call(READ_WORD0_800FF5F8);
+    g_call_from(READ_WORD0_800FF5F8, 0x801336DC);
     g_charge(3);
     bool flag = g_read8(g_gpr(3) + 0x14) != 0;
     g_charge(2);
     g_set_gpr(3, obj);
-    g_call(GET_WORD4_8006C4CC);
+    g_call_from(GET_WORD4_8006C4CC, flag ? 0x801336F0 : 0x80133708);
     g_charge(2);
     g_set_gpr(3, g_read32(g_gpr(3) + 0xC));
-    g_call(READ_WORD0_800FF5F8);
+    g_call_from(READ_WORD0_800FF5F8, flag ? 0x801336F8 : 0x80133710);
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(1, sp);
     uint32_t h = g_read32(g_gpr(3) + (flag ? 4 : 8));
     g_charge((flag ? 2 : 1) + 19);
     uint32_t t = g_read32(h + 0x10);

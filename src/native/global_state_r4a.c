@@ -8,6 +8,7 @@
 // Time: each path's blocks as the generated code charges them
 // (gen/dolrecomp/generated/chunks/). For the functions that call others, the block with
 // the `bl` is charged before the call and the callee passes its own time.
+#include <math.h>
 #include <string.h>
 
 #include "guest/guest.h"
@@ -63,6 +64,12 @@ static uint32_t fctiwz_bits(double x) {
     return (uint32_t)(int32_t)x;
 }
 
+// The high word of the double fctiwz leaves (stored by stfd): 0xFFF80000, and bit 0 set
+// for a result of 0 from a negative value (as fctiwz_bits in floats_r10f.c).
+static uint32_t fctiwz_high(double x, uint32_t result) {
+    return 0xFFF80000u | ((result == 0 && signbit(x)) ? 1u : 0u);
+}
+
 static float load_float(uint32_t addr) {
     uint32_t bits = g_read32(addr);
     float value;
@@ -90,11 +97,20 @@ static float load_float(uint32_t addr) {
 // Time: 7 to enter; 2 for each test of the list's end; per node 2 before GetHalf08 and
 // 3 after it, then 1 + the end test for a node skipped; for the node found 3, 6 and 21
 // before the three calls, 1 after; 6 to return.
+// Frame 0x40, as the original's: the back chain at sp - 0x40, the return address at
+// sp + 4, r31 saved at frame + 0x3C and holding the node during the calls, the temporary
+// at frame + 8, and the three fctiwz results stored as doubles (high word first) at
+// frame + 0x28 (green), + 0x18 (blue), + 0x20 (red), in that order.
 void ListFindKind6_SetColour_80036288(void) {
     uint32_t sp = g_gpr(1), frame = sp - 0x40, temp = frame + 8;
+    uint32_t saved31 = g_gpr(31);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0x3C, saved31);
     g_set_gpr(1, frame);  // callees' frames go below this one, as in the original
     g_charge(7);
     uint32_t node = g_read32(g_read32(G_ARG(0) + 4) + 0xC);
+    g_set_gpr(31, node);
     for (;;) {
         g_charge(2);
         if (node == 0)
@@ -106,6 +122,7 @@ void ListFindKind6_SetColour_80036288(void) {
         if ((g_gpr(3) & 0xFFFF) != 6) {
             g_charge(1);
             node = g_read32(node + 4);
+            g_set_gpr(31, node);
             continue;
         }
         g_charge(3);
@@ -131,6 +148,12 @@ void ListFindKind6_SetColour_80036288(void) {
         float g = g_single(255.0 * load_float(temp + 4));
         float b = g_single(255.0 * load_float(temp + 8));
         uint32_t ri = fctiwz_bits(r), gi = fctiwz_bits(g), bi = fctiwz_bits(b);
+        g_write32(frame + 0x28, fctiwz_high(g, gi));
+        g_write32(frame + 0x2C, gi);
+        g_write32(frame + 0x18, fctiwz_high(b, bi));
+        g_write32(frame + 0x1C, bi);
+        g_write32(frame + 0x20, fctiwz_high(r, ri));
+        g_write32(frame + 0x24, ri);
         uint32_t colour = ((gi << 8) & 0xFF00) | (ri & 0xFF) | ((bi << 16) & 0xFF0000);
         g_set_gpr(3, id);
         g_set_gpr(4, colour);
@@ -140,6 +163,7 @@ void ListFindKind6_SetColour_80036288(void) {
         break;
     }
     g_charge(6);
+    g_set_gpr(31, saved31);
     g_set_gpr(1, sp);
 }
 
@@ -151,11 +175,17 @@ void GetWord0_8003CE4C(void) {
 
 // 8003D7BC (a, unused, c) -> Kind2_CheckAgainstId_8003D674(a, c): passes its third
 // argument as the callee's second (r4) and returns the callee's result. r5 keeps c, as
-// in the original. Time: 5 before the call, 5 after.
+// in the original. Time: 5 before the call, 5 after. Frame 0x10: the back chain at
+// sp - 0x10 and the return address at sp + 4.
 void Kind2_CheckAgainstIdArg3_8003D7BC(void) {
+    uint32_t sp = g_gpr(1);
     g_charge(5);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - 0x10);
     g_set_gpr(4, G_ARG(2));
     g_call(KIND2_CHECK_AGAINST_ID);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 

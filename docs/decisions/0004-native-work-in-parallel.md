@@ -301,6 +301,39 @@ of 300) calls game functions that are not native. 274 written, 272 merged: 2,032
 - **Tools:** `tools/disasm.py` shows addresses taken in the small-data areas
   (`addi rX, r13, offset`); a writer had worked three of them out wrongly by hand.
 
+## Round 12 (2026-12-20 to 2026-12-22)
+
+No new functions: the round made what was there exact, after two changes to the runtime
+(decision 0005: a native function's callee may make its thread sleep or switch to
+another, and interrupts are taken inside the calls a native function makes). 2,082 of
+8,308, from 2,032.
+
+- **The 51 functions held back in round 10 came back, 50 of them.** One (80093E58) does
+  nothing in the recorded runs and stays unlisted. Three (80133F20, 80133F78, 80135810)
+  first stopped the game: code under them waits for an interrupt in a loop of three
+  instructions, and no interrupt was taken inside a native function. That is what
+  brought the second runtime change forward; with it they are listed.
+- **The test learned to compare the stack** (`tools/difftest.py`, the default now): for
+  a function whose original calls others, everything written below the caller's stack
+  pointer. Until then a frame was checked by a reviewer's reading alone. Round 11's
+  250 functions, written to the frame rule but never tested on it, passed at once but
+  for four, all for one reason (a callee called from two places: `g_call_from`).
+- **498 functions of rounds 3 to 10 failed it** and got their frames: eleven writers on
+  Opus with about 50 each, each batch reviewed. No review found a fault. Writers were
+  told to change nothing but the frame; where a function's shape had to change (early
+  returns that now restore registers), the reviewer read every path again.
+- **Why it mattered.** A run nobody had compared before (the pause menu, frame 7000)
+  differed in 84 bytes outside dead stack, with the old build too: addresses of
+  temporaries that the game itself leaks into display lists. Two matrix functions of
+  rounds 6 and 7 that built no frame, harmless apart, changed them together. Found by
+  halving `--native-range` twice (a pair needs both ends). Twelve of the twenty bytes
+  the comparison had carried as "known" since round 8 went away with the frames.
+- **A new check at every merge:** `tools/native_runs.py` plays each recorded run to its
+  end with the native functions. A function that makes the game stand still passes its
+  own test and stops the whole-run comparison without a word; this names it.
+- **Tools:** `build/rayman3 --log-threads`, `--long-calls N`; `g_call_check.py` reports
+  instead of failing.
+
 ## The test inside a run (2026-12-15)
 
 Round 2 ran three times slower than round 1: five writers testing at once kept the Mac

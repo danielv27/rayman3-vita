@@ -11,9 +11,10 @@
 // before it. The helpers pass their own time. Callers listed are every direct `bl` site
 // in the binary. Every function here has one path.
 //
-// Stack frames and saved registers are not reproduced (below the caller's stack
-// pointer), except a temporary whose address goes to a callee: it sits at the
-// original's address in the original's frame, and r1 is set to that frame for the calls.
+// Each builds the original's stack frame (docs/NATIVE.md, "The stack frame"): the back
+// chain, the return address at sp + 4, the saved registers in their slots and holding
+// the original's values during the calls, r1 at the frame during the calls; a temporary
+// whose address goes to a callee sits at the original's address in that frame.
 #include "guest/guest.h"
 #include "native.h"
 
@@ -45,47 +46,68 @@ enum {
 // increment. The temporary is at 8 in a 0x20-byte frame. The step is called with r3 = q
 // and r4 as the first copy left it, as in the original. Time: 9 before the first call,
 // 2 before the second, 3 before the third, 7 after.
-static void copy_then_step(uint32_t copy, uint32_t step) {
+// Frame 0x20: the back chain, the return address, r31 and r30 saved at sp - 4 and sp - 8
+// and holding q and p during the calls, the temporary at frame + 8. The copy is called
+// from two places, base + 0x20 and base + 0x34 (base: the function's address).
+static void copy_then_step(uint32_t base, uint32_t copy, uint32_t step) {
     uint32_t p = G_ARG(0), q = G_ARG(1);
     uint32_t sp = g_gpr(1), frame = sp - 0x20, temp = frame + 8;
+    uint32_t saved30 = g_gpr(30), saved31 = g_gpr(31);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(31, q);
+    g_write32(sp - 8, saved30);
+    g_set_gpr(30, p);
     g_set_gpr(1, frame);
     g_charge(9);
     g_set_gpr(3, temp);
-    g_call(copy);
+    g_call_from(copy, base + 0x20);
     g_charge(2);
     g_set_gpr(3, q);
-    g_call(step);
+    g_call_from(step, base + 0x28);
     g_charge(3);
     g_set_gpr(3, p);
     g_set_gpr(4, temp);
-    g_call(copy);
+    g_call_from(copy, base + 0x34);
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
     g_set_gpr(1, sp);
     g_charge(7);
 }
 
 // 80186CD0. Callers: 801866A4, 80186A1C, 80186C64, 80190E2C.
 void CopyWordThenStep_80186CD0(void) {
-    copy_then_step(COPY_WORD_RETURN_P_80186BFC, CHAIN_STEP_RETURN_SELF_80186D20);
+    copy_then_step(0x80186CD0, COPY_WORD_RETURN_P_80186BFC, CHAIN_STEP_RETURN_SELF_80186D20);
 }
 // 80188B98. Callers: 8018842C, 801885D4, 801888E4, 80188B2C, 8018F584, 80190130,
 // 80193908.
 void CopyWordThenStep_80188B98(void) {
-    copy_then_step(COPY_VIA_STORE_80188AC4, CHAIN_STEP_RETURN_SELF_80188BE8);
+    copy_then_step(0x80188B98, COPY_VIA_STORE_80188AC4, CHAIN_STEP_RETURN_SELF_80188BE8);
 }
 // 8018C09C. Callers: 8018B980, 8018BB54, 8018BDE8, 8018C030.
 void CopyWordThenStep_8018C09C(void) {
-    copy_then_step(COPY_VIA_STORE_8018BFC8, CHAIN_STEP_RETURN_SELF_8018C0EC);
+    copy_then_step(0x8018C09C, COPY_VIA_STORE_8018BFC8, CHAIN_STEP_RETURN_SELF_8018C0EC);
 }
 // 8018D620. Callers: 8018CDA4, 8018D064, 8018D36C, 8018D5B4.
 void CopyWordThenStep_8018D620(void) {
-    copy_then_step(COPY_VIA_STORE_8018D54C, CHAIN_STEP_RETURN_SELF_8018D670);
+    copy_then_step(0x8018D620, COPY_VIA_STORE_8018D54C, CHAIN_STEP_RETURN_SELF_8018D670);
 }
 
 // Calls `callee` with r3 and r4 as given and returns its result as it comes: `before`
-// before the call, `after` after it.
+// before the call, `after` after it. Frame 0x10: the back chain, the return address,
+// r31 saved at sp - 4 and holding r3 (p) during the call.
 static void forward(uint32_t callee, unsigned before, unsigned after) {
     g_charge(before);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(31, G_ARG(0));
+    g_set_gpr(1, sp - 0x10);
     g_call(callee);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(after);
 }
 
@@ -116,9 +138,17 @@ void StoreDerefFwd_8018DF7C(void) { forward(STORE_DEREF_VIA_HELPERS_8018D714, 6,
 // StoreWordReturnSelf_80188C5C (p, node) stores node at p; its result, p, is returned as
 // it comes. The second call has r5 still holding key, as in the original. Caller:
 // 8018A2C8. Time: 8 before the first call, 3 before the second, 6 after.
+// Frame 0x10: the back chain, the return address, r31 saved at sp - 4 and holding p
+// during both calls.
 void StoreLowerBound_8018A398(void) {
     uint32_t p = G_ARG(0);
     g_charge(8);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(31, p);
+    g_set_gpr(1, sp - 0x10);
     g_set_gpr(3, G_ARG(1));
     g_set_gpr(4, G_ARG(2));
     g_call(TREE_LOWER_BOUND_8018A3D8);
@@ -126,16 +156,20 @@ void StoreLowerBound_8018A398(void) {
     g_set_gpr(4, g_gpr(3));
     g_set_gpr(3, p);
     g_call(STORE_WORD_RETURN_SELF_80188C5C);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(6);
 }
 
 // 8018D9E4 (p) -> p + 0x10, through ReturnSecondArg_8018E024 (frame + 8, p + 0x10),
 // whose first argument (the address of a slot in the original's 0x10-byte frame) it
 // does not read. Callers: 8018D97C, 8018DA8C, 8018DB48, 8018DC50, 8018DD74. Time: 7
-// before the call, 5 after.
+// before the call, 5 after. Frame 0x10: the back chain and the return address.
 void AddressPlus10Via8018E024_8018D9E4(void) {
     uint32_t p = G_ARG(0);
     uint32_t sp = g_gpr(1), frame = sp - 0x10;
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
     g_set_gpr(1, frame);
     g_charge(7);
     g_set_gpr(3, frame + 8);

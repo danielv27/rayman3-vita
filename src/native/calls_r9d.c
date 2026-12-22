@@ -9,10 +9,11 @@
 // blocks only, as the generated code charges them; the block with a call is charged
 // before it, the callee passes its own time; the `mtlr` counts 2. Callers named are
 // every direct `bl` site in the binary (tools/blocks.py --callers); "no direct caller"
-// means reached through a pointer. Stack frames and saved registers are not reproduced,
-// except the temporary whose address goes to a callee in 801394FC: it sits at the
-// original's address in the original's frame, and r1 is set to that frame for the
-// call. None has a float instruction.
+// means reached through a pointer. Each function builds the original's stack frame
+// (round 12): the back chain, the return address at the caller's sp + 4, the registers
+// the original saves in their slots and holding the original's values during the calls,
+// r1 at the frame during the calls; the temporary whose address goes to a callee in
+// 801394FC sits at the original's address in that frame. None has a float instruction.
 #include "guest/guest.h"
 #include "native.h"
 
@@ -34,6 +35,23 @@ enum {
     BYTE_805D7790 = 0x805D7790,  // .sdata, r13 - 0x77F0: a flag, read signed
 };
 
+// The original's prologue (stwu r1, -size, and the return address saved): the back
+// chain at sp - size, g_lr() at sp + 4, r1 lowered to the frame. Returns the caller's
+// sp.
+static uint32_t enter_frame(uint32_t size) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - size);
+    return sp;
+}
+
+// stw rN to its slot.
+static void save_reg(int n, uint32_t slot) { g_write32(slot, g_gpr(n)); }
+
+// lwz rN from its slot, as the epilogue does.
+static void load_reg(int n, uint32_t slot) { g_set_gpr(n, g_read32(slot)); }
+
 // 80116EA8 (unused, entry, out) -> entry, or another entry. entry is a 12-byte entry of
 // a table; when the word at entry - 0xC (the entry before it) is 0xE and the byte at
 // 805D7790 is not 0, EntryAfterSubtreeCached_80116DF8 (entry - 0xC, entry - 0xC) is
@@ -41,9 +59,13 @@ enum {
 // word at out = 0 and the word at out + 0xC = 0x14, in that order: out is a value-and-
 // type record (as in calls_r8e.c, where 0x15 is the type of three floats), and 0x14
 // would be a type whose value is 0; a guess. No direct caller. Time: 19 when the word
-// is not 0xE, 22 when the byte is 0; else 14 before the call and 12 after.
+// is not 0xE, 22 when the byte is 0; else 14 before the call and 12 after. Frame 0x10
+// bytes on every path: r31 saved at +0xC, r31 = out during the call.
 void StoreType14SkipSubtree_80116EA8(void) {
     uint32_t entry = G_ARG(1), out = G_ARG(2);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, out);
     if ((int32_t)g_read32(entry - 0xC) != 0xE) {
         g_charge(8 + 11);
     } else if ((int8_t)g_read8(BYTE_805D7790) == 0) {
@@ -58,6 +80,8 @@ void StoreType14SkipSubtree_80116EA8(void) {
     }
     g_write32(out + 0, 0);
     g_write32(out + 0xC, 0x14);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
     G_RETURN(entry);
 }
 
@@ -69,9 +93,16 @@ void StoreType14SkipSubtree_80116EA8(void) {
 // of 0x68 bytes, its row chosen by t and its 12-byte column by index. What the records
 // are is not known. The first call has r3 = r4 = obj as the original has them.
 // Callers: 800EE860 (in 800EE82C), 800EE964 (in 800EE944). Time: 9, call, 2, call, 3;
-// then 2, call, 2, call, 2 with the byte not 0 or 1 with it 0; 19 at the end.
+// then 2, call, 2, call, 2 with the byte not 0 or 1 with it 0; 19 at the end. Frame
+// 0x10 bytes: r31 and r30 saved at +0xC and +8, holding obj and index during the calls;
+// the second pair of calls is made from one of two places, by the byte.
 void TableCellWord_801337F8(void) {
     uint32_t index = G_ARG(0), obj = G_ARG(1);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, obj);
+    save_reg(30, frame + 8);
+    g_set_gpr(30, index);
     g_charge(9);
     g_set_gpr(3, obj);
     g_call(GET_WORD4_8006C4CC);
@@ -82,10 +113,10 @@ void TableCellWord_801337F8(void) {
     uint32_t which = g_read8(g_gpr(3) + 0x14);
     g_charge(2);
     g_set_gpr(3, obj);
-    g_call(GET_WORD4_8006C4CC);
+    g_call_from(GET_WORD4_8006C4CC, which != 0 ? 0x80133834 : 0x8013384C);
     g_charge(2);
     g_set_gpr(3, g_read32(g_gpr(3) + 0xC));
-    g_call(READ_WORD0_800FF5F8);
+    g_call_from(READ_WORD0_800FF5F8, which != 0 ? 0x8013383C : 0x80133854);
     uint32_t m;
     if (which != 0) {
         g_charge(2);
@@ -100,6 +131,9 @@ void TableCellWord_801337F8(void) {
     uint32_t row = g_read8(t + 6);
     uint32_t table = g_read32(t + 0);
     G_RETURN(g_read32(table + (row * 0x68 + column)));
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
 }
 
 // 801394FC (src, dst) -> r3 as below. With t = the word at src + 0x10: when t is 0 the
@@ -113,8 +147,15 @@ void TableCellWord_801337F8(void) {
 // call; r3 is left as that callee leaves it. So the three words at src are a point and
 // t an object whose word at +0x24 is its transform; a guess from the callees. 10 direct
 // callers, the first 80041510. Time: 23 for the copy; else 17, call, 2, call, 4, call, 8.
+// Frame 0x20 bytes on both paths: r31 and r30 saved at +0x1C and +0x18, holding dst and
+// src during the calls; the temporary at +8.
 void PointThroughTransformOrCopy_801394FC(void) {
     uint32_t src = G_ARG(0), dst = G_ARG(1);
+    uint32_t sp = enter_frame(0x20), frame = sp - 0x20, temp = frame + 8;
+    save_reg(31, frame + 0x1C);
+    g_set_gpr(31, dst);
+    save_reg(30, frame + 0x18);
+    g_set_gpr(30, src);
     uint32_t t = g_read32(src + 0x10);
     if (t == 0) {
         g_charge(10 + 6 + 7);
@@ -123,10 +164,12 @@ void PointThroughTransformOrCopy_801394FC(void) {
         g_write32(dst + 4, y);
         g_write32(dst + 8, g_read32(src + 8));
         G_RETURN(x);
+        load_reg(31, frame + 0x1C);
+        load_reg(30, frame + 0x18);
+        g_set_gpr(1, sp);
         return;
     }
     g_charge(10 + 7);
-    uint32_t sp = g_gpr(1), frame = sp - 0x20, temp = frame + 8;
     uint32_t x = g_read32(src + 0), y = g_read32(src + 4);
     g_write32(temp + 0, x);
     g_write32(temp + 4, y);
@@ -141,8 +184,9 @@ void PointThroughTransformOrCopy_801394FC(void) {
     g_set_gpr(4, g_gpr(3));
     g_set_gpr(3, dst);
     g_set_gpr(5, temp);
-    g_set_gpr(1, frame);  // the callee's own frame goes below the temporary
     g_call(THROUGH_TRANSFORM_8007568C);
+    load_reg(31, frame + 0x1C);
+    load_reg(30, frame + 0x18);
     g_set_gpr(1, sp);
     g_charge(1 + 7);
 }
@@ -154,26 +198,35 @@ void PointThroughTransformOrCopy_801394FC(void) {
 // and this finds a free one (Table8050D040_GetSlot60 reads them); a guess. Caller:
 // 8013CAD4 (in 8013CAA4, the only direct one). Time: 6 before the call, 2 after; per
 // slot 3 for the count test and 3 for the word test, then 3 + 6 when it is 0 or 2 to
-// step on; after 16 slots 3 for the last count test and 3 + 6.
+// step on; after 16 slots 3 for the last count test and 3 + 6. Frame 0x10 bytes: r31
+// saved at +0xC, r31 = out during the call.
 void Table8050D040_FindFreeSlot_8013C7E0(void) {
     uint32_t out = G_ARG(1);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, out);
     g_charge(6);
     g_call(TABLE_8050D040_GET_8013C874);
     uint32_t record = g_gpr(3);
     g_charge(2);
-    for (uint32_t slot = 0; slot < 16; slot++) {
+    uint32_t slot = 0;
+    for (; slot < 16; slot++) {
         g_charge(3 + 3);
-        if (g_read32(record + 0x60 + 4 * slot) == 0) {
-            g_charge(3 + 6);
-            g_write16(out, (uint16_t)slot);
-            G_RETURN(1);
-            return;
-        }
+        if (g_read32(record + 0x60 + 4 * slot) == 0)
+            break;
         g_charge(2);
     }
-    g_charge(3 + 3 + 6);
-    g_write16(out, 0xFFFF);
-    G_RETURN(0);
+    if (slot < 16) {
+        g_charge(3 + 6);
+        g_write16(out, (uint16_t)slot);
+        G_RETURN(1);
+    } else {
+        g_charge(3 + 3 + 6);
+        g_write16(out, 0xFFFF);
+        G_RETURN(0);
+    }
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
 }
 
 // 8013D0FC (unused, id, value) -> 1. id is read as a signed halfword and split into
@@ -181,12 +234,21 @@ void Table8050D040_FindFreeSlot_8013C7E0(void) {
 // Table8050D040_Get (index) is called first and its result not used (r4 is the id as
 // it came, r5 value); then Table8050D040_GetSlot60 (index, slot) gives a pointer, and
 // the word at that pointer + 0x68 = value. Callers: 8003E8B0 (in 8003E7EC), 8003EA40
-// (in 8003E964). Time: 13 before the first call, 8 before the second, 10 after.
+// (in 8003E964). Time: 13 before the first call, 8 before the second, 10 after. Frame
+// 0x20 bytes: r31, r30, r29 saved at +0x1C, +0x18, +0x14, holding id, index and value
+// during the calls.
 void Table8050D040_SetSlotWord68_8013D0FC(void) {
     int32_t id = (int16_t)G_ARG(1);
     uint32_t value = G_ARG(2);
     int32_t index = (int16_t)(id / 16);
     int32_t slot = (int16_t)(id % 16);
+    uint32_t sp = enter_frame(0x20), frame = sp - 0x20;
+    save_reg(31, frame + 0x1C);
+    g_set_gpr(31, (uint32_t)id);
+    save_reg(30, frame + 0x18);
+    g_set_gpr(30, (uint32_t)index);
+    save_reg(29, frame + 0x14);
+    g_set_gpr(29, value);
     g_charge(13);
     g_set_gpr(3, (uint32_t)index);
     g_call(TABLE_8050D040_GET_8013C874);
@@ -197,13 +259,19 @@ void Table8050D040_SetSlotWord68_8013D0FC(void) {
     g_charge(10);
     g_write32(g_gpr(3) + 0x68, value);
     G_RETURN(1);
+    load_reg(31, frame + 0x1C);
+    load_reg(30, frame + 0x18);
+    load_reg(29, frame + 0x14);
+    g_set_gpr(1, sp);
 }
 
 // Calls `callee` with the registers as they came, then returns its r3 plus `add`:
-// 4 before, 6 after (5 when nothing is added).
+// 4 before, 6 after (5 when nothing is added). Frame 0x10 bytes, no saved register.
 static void call_and_add(uint32_t callee, uint32_t add) {
+    uint32_t sp = enter_frame(0x10);
     g_charge(4);
     g_call(callee);
+    g_set_gpr(1, sp);
     if (add == 0) {
         g_charge(5);
         return;
@@ -213,11 +281,16 @@ static void call_and_add(uint32_t callee, uint32_t add) {
 }
 
 // Calls `callee` with r3 and r4 as they came and returns the original r3: 6 before,
-// 7 after.
+// 7 after. Frame 0x10 bytes: r31 saved at +0xC, r31 = r3 during the call.
 static void call_return_self(uint32_t callee) {
     uint32_t self = G_ARG(0);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, self);
     g_charge(6);
     g_call(callee);
+    load_reg(31, frame + 0xC);
+    g_set_gpr(1, sp);
     g_charge(7);
     G_RETURN(self);
 }
@@ -229,14 +302,23 @@ void ReadWordPlus4_80186BD8(void) { call_and_add(READ_WORD_80186988, 4); }
 // 8018790C (p, src, flag) -> p: CopyWordReturnP_80186BFC (p, src) with the registers
 // as they came (the word at src to p), then the byte at p + 4 = the byte at flag, read
 // after the call. Callers: 80187000, 8018706C, 801870D4, 801870E8 (in 80186F40),
-// 801877DC (in 801877A8). Time: 8, call, 10.
+// 801877DC (in 801877A8). Time: 8, call, 10. Frame 0x10 bytes: r31 and r30 saved at
+// +0xC and +8, holding flag and p during the call.
 void CopyWordAndByte4_8018790C(void) {
     uint32_t p = G_ARG(0), flag = G_ARG(2);
+    uint32_t sp = enter_frame(0x10), frame = sp - 0x10;
+    save_reg(31, frame + 0xC);
+    g_set_gpr(31, flag);
+    save_reg(30, frame + 8);
+    g_set_gpr(30, p);
     g_charge(8);
     g_call(COPY_WORD_RETURN_P_80186BFC);
     g_charge(10);
     g_write8(p + 4, g_read8(flag));
     G_RETURN(p);
+    load_reg(31, frame + 0xC);
+    load_reg(30, frame + 8);
+    g_set_gpr(1, sp);
 }
 
 // 801889AC (p) -> ReadWord (p) + 8, with ReadWord at 80188850. Callers: 80188978 (in

@@ -44,12 +44,22 @@ void ReadWord_80105724(void) {
 // stores the signed half it returns, widened to a word, at out, then 6 at out + 0xC.
 // The same shape as 80134B24 and 80134BE4 (a value and a type code 6 in a result record,
 // returning success); what the record is, is a guess. No direct caller (reached through
-// a pointer). Time: 7 before the call, 11 after.
+// a pointer). Time: 7 before the call, 11 after. Frame 0x10: the back chain at
+// sp - 0x10, the return address at sp + 4, r31 saved at sp - 4 and holding out during
+// the call.
 void StoreTableFCHalfType6_801071D8(void) {
     uint32_t out = G_ARG(1);
+    uint32_t sp = g_gpr(1), saved31 = g_gpr(31);
     g_charge(7);
+    g_write32(sp - 0x10, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(sp - 4, saved31);
+    g_set_gpr(1, sp - 0x10);
+    g_set_gpr(31, out);
     g_set_gpr(3, g_read8(SELECTED_INDEX));
     g_call(TABLE_FC_GET_HALF_2E4);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(11);
     g_write32(out, (uint32_t)(int32_t)(int16_t)g_gpr(3));
     g_write32(out + 0xC, 6);

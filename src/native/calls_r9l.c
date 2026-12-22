@@ -3,9 +3,9 @@
 // 12-byte entry read from one buffer to the end of another. What the buffers hold is
 // not known.
 //
-// The stack frame's saved link register and r31 are not reproduced (docs/NATIVE.md);
-// the temporary whose address goes to the callee is: it is written at the original's
-// address, and r1 is set to the frame for the call. Time: the function's own blocks as
+// The original's stack frame is built (since round 12; docs/NATIVE.md, "The stack
+// frame"), the temporary whose address goes to the callee at the original's address,
+// and r1 is set to the frame for the call. Time: the function's own blocks as
 // the generated code charges them, the block with the `bl` before the call; the callee
 // passes its own.
 #include "guest/guest.h"
@@ -26,14 +26,21 @@ enum {
 // read again before the second store, as the original does); last, the word at
 // obj + 0xC grows by 8. So: the second and third words of the 12-byte entry at pos in
 // one buffer are appended to another, and both positions move on. Time: 7 before the
-// call and 27 after.
+// call and 27 after. Frame 0x20 bytes (the original's, since round 12): the back chain,
+// the return address, r31 saved at +0x1C and = obj during the call.
 void CopyEntryWords4And8_801CFE8C(void) {
     uint32_t obj = G_ARG(0);
     uint32_t sp = g_gpr(1), frame = sp - 0x20, temp = frame + 8;
+    uint32_t saved31 = g_gpr(31);
     g_charge(7);
+    g_write32(frame, sp);
+    g_write32(sp + 4, g_lr());
+    g_write32(frame + 0x1C, saved31);
+    g_set_gpr(31, obj);
     g_set_gpr(3, temp);
     g_set_gpr(1, frame);
     g_call(NOTHING_80199078);
+    g_set_gpr(31, saved31);
     g_set_gpr(1, sp);
     g_charge(27);
     uint32_t pos = g_read32(obj + 0x10);

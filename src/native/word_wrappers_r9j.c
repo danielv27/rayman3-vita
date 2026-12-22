@@ -4,8 +4,10 @@
 // node and the address of a field in it); what the containers are is not known.
 //
 // Callers named are all the direct `bl` sites in the binary (tools/blocks.py
-// --callers). The stack frames and saved registers are not reproduced: no temporary in
-// a frame goes to a callee (docs/NATIVE.md). Time: each block as the generated code
+// --callers). Those that call others build the original's stack frame around their
+// calls (since round 12; docs/NATIVE.md, "The stack frame"): the back chain, the return
+// address, the saved registers in their slots and holding the original's values during
+// the call, r1 lowered to the frame. Time: each block as the generated code
 // charges it, the block with the `bl` before the call; the callee passes its own.
 #include "guest/guest.h"
 #include "native.h"
@@ -20,21 +22,39 @@ enum {
     READ_WORD_80189C4C = 0x80189C4C,       // native: ReadWord_80189C4C (p) -> word at p
 };
 
+// The original's prologue: the back chain at sp - size, the return address at sp + 4,
+// r1 lowered to the frame. Returns the caller's sp.
+static uint32_t enter_frame(uint32_t size) {
+    uint32_t sp = g_gpr(1);
+    g_write32(sp - size, sp);
+    g_write32(sp + 4, g_lr());
+    g_set_gpr(1, sp - size);
+    return sp;
+}
+
 // Calls reader (r3 as it comes) and returns its result + offset. Time: 4 before the
-// call, 6 after.
+// call, 6 after. Frame 0x10 bytes, no saved register.
 static void read_and_add(uint32_t reader, uint32_t offset) {
     g_charge(4);
+    uint32_t sp = enter_frame(0x10);
     g_call(reader);
+    g_set_gpr(1, sp);
     g_charge(6);
     G_RETURN(g_gpr(3) + offset);
 }
 
 // Calls StoreWord (p, the word at q) and returns p. Time: 7 before the call, 7 after.
+// Frame 0x10 bytes: r31 saved at +0xC and = p during the call.
 static void store_word_from(void) {
-    uint32_t p = G_ARG(0);
+    uint32_t p = G_ARG(0), saved31 = g_gpr(31);
     g_charge(7);
+    uint32_t sp = enter_frame(0x10);
+    g_write32(sp - 0x10 + 0xC, saved31);
+    g_set_gpr(31, p);
     g_set_gpr(4, g_read32(G_ARG(1)));
     g_call(STORE_WORD_801875A4);
+    g_set_gpr(31, saved31);
+    g_set_gpr(1, sp);
     g_charge(7);
     G_RETURN(p);
 }
@@ -46,11 +66,13 @@ void ReadWordPlus8_80186AE4(void) { read_and_add(READ_WORD_80186988, 8); }
 
 // 80186BB0 (unused, q) -> q: calls Nothing_80186BD4 with r3 = q (it does nothing) and
 // returns what it leaves in r3, which is q. Callers: 80186B74 (in 80186B28), 80186C8C
-// (in 80186C30). Time: 5 before the call, 5 after.
+// (in 80186C30). Time: 5 before the call, 5 after. Frame 0x10 bytes, no saved register.
 void ReturnSecond_80186BB0(void) {
     g_charge(5);
+    uint32_t sp = enter_frame(0x10);
     g_set_gpr(3, G_ARG(1));
     g_call(NOTHING_80186BD4);
+    g_set_gpr(1, sp);
     g_charge(5);
 }
 
@@ -61,10 +83,20 @@ void ReadWordPlus4_801874FC(void) { read_and_add(READ_WORD_80186988, 4); }
 // 80187950 (p, q) -> p: CopyWordReturnP_80186BFC (p, q) copies the word at q to p, then
 // the byte at q + 4 is copied to p + 4: a record of a word and a byte. Caller: 801877CC
 // (in 801877A8, the only one). Time: 8 before the call, 10 after.
+// Frame 0x10 bytes: r31 saved at +0xC, r30 at +8; r31 = q, r30 = p during the call.
 void CopyWordAndByte_80187950(void) {
     uint32_t p = G_ARG(0), q = G_ARG(1);
+    uint32_t saved31 = g_gpr(31), saved30 = g_gpr(30);
     g_charge(8);
+    uint32_t sp = enter_frame(0x10);
+    g_write32(sp - 0x10 + 0xC, saved31);
+    g_set_gpr(31, q);
+    g_write32(sp - 0x10 + 8, saved30);
+    g_set_gpr(30, p);
     g_call(COPY_WORD_80186BFC);
+    g_set_gpr(31, saved31);
+    g_set_gpr(30, saved30);
+    g_set_gpr(1, sp);
     g_charge(10);
     g_write8(p + 4, g_read8(q + 4));
     G_RETURN(p);
