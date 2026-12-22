@@ -117,7 +117,7 @@ set_tests_properties(disc_image PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME native_functions
     COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/native_functions.py $<TARGET_FILE:rayman3>
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-set_tests_properties(native_functions PROPERTIES TIMEOUT 1800)
+set_tests_properties(native_functions PROPERTIES TIMEOUT 5400)
 # Starts Dolphin headless (local install, private settings folder) and compares state.
 add_test(NAME oracle_boot
     COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/oracle_boot.py $<TARGET_FILE:rayman3>

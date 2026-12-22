@@ -34,6 +34,11 @@ import state  # noqa: E402
 
 RAM_BASE = 0x80000000
 GAM_FRAME = "80035BD4"  # the game's frame function: both runs are stopped on entering it
+# Thread records the game keeps in its own data: the one 80167A3C creates (OSCreateThread)
+# and 80167A94 cancels. A cancelled thread is off the list of threads, and the registers
+# last saved in its record stay as they were.
+OFF_LIST_THREADS = (0x805CBB20,)
+SCRATCH = ((0, 4), (0xC, 0x34), (0x80, 0x90), (0x90, 0x100), (0x190, 0x198), (0x1C8, 0x238))
 
 
 def run(build, script, frame, native, folder, native_range=None, atomic=False):
@@ -53,9 +58,10 @@ def threads(ram, current_sp):
     and the registers saved with it that a function may change freely (r0, r3-r12, the
     condition register, link and count registers, f0-f13 with their second halves, the
     float status). The running thread's saved registers are stale, and all of them may
-    differ."""
+    differ. The same scratch registers in the record of a thread that is off the list
+    (OFF_LIST_THREADS)."""
     word = lambda offset: struct.unpack_from(">I", ram, offset)[0]
-    found, thread = [], word(0xDC)
+    found, thread, seen = [], word(0xDC), set()
     while RAM_BASE <= thread < RAM_BASE + len(ram) - 0x310 and len(found) < 400:
         t = thread - RAM_BASE
         saved_sp, stack_end = word(t + 4) - RAM_BASE, word(t + 0x308) - RAM_BASE
@@ -65,9 +71,15 @@ def threads(ram, current_sp):
             found.append((t, t + 0x2C8, f"stale saved registers of the running {name}"))
         else:
             found.append((stack_end, saved_sp, f"dead stack of {name}"))
-            for lo, hi in ((0, 4), (0xC, 0x34), (0x80, 0x90), (0x90, 0x100), (0x190, 0x198), (0x1C8, 0x238)):
+            for lo, hi in SCRATCH:
                 found.append((t + lo, t + hi, f"scratch registers saved with {name}"))
+        seen.add(thread)
         thread = word(t + 0x2FC)
+    for thread in OFF_LIST_THREADS:
+        if thread not in seen:
+            for lo, hi in SCRATCH:
+                found.append((thread - RAM_BASE + lo, thread - RAM_BASE + hi,
+                              f"scratch registers last saved in thread {thread:08X}, which is off the list"))
     return found
 
 

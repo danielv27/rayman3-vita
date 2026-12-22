@@ -151,7 +151,8 @@ def write_progress(results):
 
 
 # What a run says of a function it cannot judge: no reason to fail it if another run can.
-SAYS_NOTHING = ("never called in this run", "every sampled call reaches hardware registers", "the test shows nothing")
+SAYS_NOTHING = ("never called in this run", "every sampled call reaches hardware registers", "the test shows nothing",
+                "in every sampled call the thread sleeps or gives way to another")
 
 
 def recorded_runs():
@@ -288,26 +289,39 @@ def main():
         runs = [(args.input, args.to_frame or 9000)] if args.input else [(script, args.to_frame or frames) for script, frames in recorded_runs()]
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(runs)) as pool:
             outcomes = list(pool.map(lambda run: run_in_game(args, selected, *run), runs))
-        # A function called only by functions that are themselves compared on every call
-        # (a rarely called caller is) runs only inside their comparison, where calls are
-        # not sampled. Those are tested again with nothing else under test, so that their
-        # callers run as the game runs them.
-        # Repeated while it finds more: a function may be two such callers deep.
-        tried = len(selected)
-        while True:
-            unseen = [n for n in selected
-                      if all(n[1] not in ok and all(SAYS_NOTHING[0] in line for line in bad.get(n[1], [""])[1:])
-                             for ok, bad, _ in outcomes)]
-            if not unseen or len(unseen) >= tried:
-                break
-            tried = len(unseen)
+        # A call made inside another function's compared call is not compared in its own
+        # right. So a function called mostly by functions that are themselves under test
+        # may be left with no call the run can judge: never called outside them, or only
+        # in calls that write nothing, reach hardware or sleep. The more functions are
+        # native, the more often (four of 3,001 in round 14, two of them written long
+        # before). Those are tested again with nothing else under test, so that their
+        # callers run as the game runs them: first together, repeated while that finds
+        # more (a function may be two such callers deep), then each on its own.
+        def unjudged():
+            return [n for n in selected
+                    if all(n[1] not in ok and all(any(text in line for text in SAYS_NOTHING) for line in bad.get(n[1], [""])[1:])
+                           for ok, bad, _ in outcomes)]
+
+        def test_again(group):
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(runs)) as pool:
-                again = list(pool.map(lambda run: run_in_game(args, unseen, *run), runs))
-            names = {n[1] for n in unseen}
+                again = list(pool.map(lambda run: run_in_game(args, group, *run), runs))
+            names = {n[1] for n in group}
             for (ok, bad, error), (ok2, bad2, error2) in zip(outcomes, again):
                 for name in names:
                     ok.pop(name, None), bad.pop(name, None)
                 ok.update(ok2), bad.update(bad2)
+
+        tried = len(selected)
+        while True:
+            unseen = unjudged()
+            if not unseen or len(unseen) >= tried:
+                break
+            tried = len(unseen)
+            test_again(unseen)
+        unseen = unjudged()
+        if 1 < len(unseen) <= 32 and len(unseen) < len(selected):
+            for n in unseen:
+                test_again([n])
         passed, problems, silent, broken = {}, {}, {}, []
         for (script, _), (ok, bad, error) in zip(runs, outcomes):
             if error:

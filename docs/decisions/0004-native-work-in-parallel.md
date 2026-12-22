@@ -334,6 +334,59 @@ another, and interrupts are taken inside the calls a native function makes). 2,0
 - **Tools:** `build/rayman3 --log-threads`, `--long-calls N`; `g_call_check.py` reports
   instead of failing.
 
+## Rounds 13 and 14 (2026-12-21 to 2026-12-22)
+
+The first rounds of functions that sit above code which can make their thread sleep
+or switch (decision 0005 made them possible). 3,001 of 8,308, from 2,082: 919 new.
+
+- **Thirty-two writers at once**, on Opus, each in its own working copy: sixteen with
+  40 functions of up to 60 instructions (round 13), sixteen with 25 of 30 to 120
+  (round 14). Each batch got its own reviewer, who read every function against the
+  original on every path, with the points of that batch named in its brief.
+- **919 of 1,040 are listed.** 111 the writers left out: most reach hardware in every
+  call (graphics, disc and menu code: one batch lost 17 of 40), the rest sleep in
+  every call or do nothing in the recorded runs. Ten more were unlisted at the merge,
+  their code kept with a note: nine whose compared calls do nothing or take only a
+  trivial exit while the real work is never compared, and one (`8008BFD4`) whose own
+  loop would hold interrupts for most of a frame.
+- **What the reviews found**, all of it where no test could: on paths the recorded runs
+  never take, or in state the test does not compare.
+  - Fifteen functions call a function with a variable argument list (sprintf, OSReport,
+    OSPanic) and did not clear the condition-register bit the original clears before
+    it. In one (`80027054`) the caller can arrive with the bit set. The runtime got
+    `g_set_cr_bit`, and `tools/cr_check.py` now finds every such place.
+  - Three functions charged one instruction too few on an untested path; four left a
+    wrong value in r3 on untested exits.
+  - Four functions copied a loop the original never leaves. In native code that would
+    hang the host with nothing said; the runtime got `g_dead_end`.
+- **What the whole-run comparison found.** With everything merged the two runs were
+  2,000 instructions apart at frame 8000. Halving `--native-range` showed that 840 of
+  the new functions left the run exactly as it was, and three of the first batch
+  changed it only together: one calls the allocator (which can switch threads) and
+  then another whose original uses a float register. The float-register trap was then
+  taken inside a call from native code, and that call put the clock back when it
+  returned, dropping the trap handler's time (decision 0005, "The float-register trap
+  inside such a call"). The functions were right; the runtime was not. No function test
+  can show this: it is what the whole-run comparison is for.
+- **Checked before merging:** every function that got a change at the merge was tested
+  again in the main working copy (seven sets, all passing), and `801C08E8`, whose
+  real work had run only inside another function's test, was tested alone.
+- **What the function test over everything found.** With 3,001 functions under test in
+  one run, four were left with no call the run could judge: a call made inside another
+  function's compared call is not compared in its own right, and what remained of
+  theirs wrote nothing, reached hardware or slept. Two of the four were written many
+  rounds ago. Each passes when tested alone, and `tools/difftest.py` now does that by
+  itself: such functions are tested again with nothing else under test.
+- **The gate, on a fresh build:** the three whole-run comparisons end at the same
+  instruction in both runs (2 bytes unexplained in each, both known); all nine
+  recorded runs play to their end with the native functions and with their stand-ins,
+  no call running longer than one step of the clock without an interrupt; 3,001 pass
+  the function test in both samplings; the project's five tests pass.
+- **For the next round:** screen out functions that reach hardware in every call before
+  handing out batches; `tools/blocks.py` should show branches into the middle of a
+  block and what loop helpers charge (three writers had to read the generated code);
+  the test's result line should say when every sampled call wrote only the frame.
+
 ## The test inside a run (2026-12-15)
 
 Round 2 ran three times slower than round 1: five writers testing at once kept the Mac

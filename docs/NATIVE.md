@@ -64,16 +64,20 @@ recompiled original. This is the routine.
 which each of those functions is replaced by its recompiled original run in one piece
 (`build/rayman3 --atomic-natives`): the same functions, taking no interrupt in their own
 code in both, and taking them at the same places inside what they call. Since
-2026-12-15 the two keep the same clock: **with 2,082 functions both runs reach frame
-8000 after the same number of instructions, and 20 bytes of memory differ** (at frame
+2026-12-15 the two keep the same clock: **with 3,001 functions both runs reach frame
+8000 after the same number of instructions, and 34 bytes of memory differ** (at frame
 19000 of the second-map run, `--input tests/inputs/second_map_random.txt --frame
-19000`: the same count, 40 bytes; at frame 7000 of `pause_menu_quit.txt`: 34). Before
+19000`: the same count, 88 bytes; at frame 7000 of `pause_menu_quit.txt`: 28). Before
 round 12 gave every function that calls others its frame, it was 514 and 1,890. A
 stand-in puts back in its caller's frame the return address the plain game
-saves there (run from native code, the original would save the call's end marker). The tool walks the game's threads and says which differing areas are dead
-stack or a waiting thread's saved scratch registers; 6 bytes are neither, in the first
-two runs (80275734, 803B5999, 805CBB20-805CBB23; in the pause-menu run the last area
-runs on to 805CBB43, 25 bytes in all). What may differ, and nothing else:
+saves there (run from native code, the original would save the call's end marker). The
+tool walks the game's threads and says which differing areas are dead stack or a
+waiting thread's saved scratch registers; 2 bytes are neither, in all three runs
+(80275734 and 803B5999). It also knows the record of a thread the game keeps in its own
+data and cancels (805CBB20, made by 80167A3C): a cancelled thread is off the list of
+threads, and the scratch registers last saved in its record differ like any other
+thread's (12 bytes; until round 13 they were counted with the unexplained ones). What
+may differ, and nothing else:
 
 - the stack below the stack pointer, and what callees leave there after a native
   function's own frame is gone (a few bytes now);
@@ -218,6 +222,20 @@ original" and path lengths for such a function include the callee's time.
 - **Time.** Charge the caller's own instructions only, by block, as the generated code
   does (`ctx->downcount -= N` in `gen/dolrecomp/generated/chunks/`); the callee passes
   its own time. The block with the `bl` is charged before the call.
+  The generated code is the reference, and `tools/blocks.py` shows it in all cases but
+  three, each met in rounds 13 and 14:
+  - A lone `b` is a block of its own and costs 1 (`b` to the common exit after a chain
+    of tests), and so does a one-instruction block at a branch target. Reviews found
+    such a 1 missing in three functions of round 14 (`801225EC`, `801038A4`,
+    `8010B7C4`), each on a path no recorded run takes: count every path block by block.
+  - A branch that lands in the middle of a block, or in another chunk of the generated
+    code, is charged what the label there charges, which may be nothing (`8006F904`:
+    0 where the block list suggests 3; the jumps from `80137818` to `80137948` in the
+    next chunk pass an epilogue that is not charged). `blocks.py` lists blocks by
+    their start and does not show this: read the chunk for such a branch.
+  - A loop the generator moved into a helper (`loop_8012EAD8` and the like) charges
+    its entry test once and then a small fixed amount per further pass (1 or 2), not
+    the body's instruction count. Read the helper.
 - **The stack frame** (`stwu r1`, the saved link register, saved registers). A function
   that calls nothing builds none: its frame is below the caller's stack pointer, or in
   the link-register slot the test leaves out, and registers the original saves and
@@ -264,6 +282,42 @@ original" and path lengths for such a function include the callee's time.
   thing. The stack comparison is the test's default since.
 - **A jump to another function at the end** (`b` instead of `bl`, a tail call) is a call
   whose result is returned as it comes.
+- **A call with a variable argument list** (sprintf, OSReport and the like): the original
+  clears or sets bit 6 of the condition register just before it (`crclr 6`: no float
+  arguments; `crset 6`: some), and the callee's first instructions store f1-f8 into its
+  frame, or skip that, by the bit. Do the same with `g_set_cr_bit(6, false)` (or `true`)
+  just before the `g_call`: otherwise the callee writes 64 bytes of stack the original
+  leaves alone, takes eight more instructions, and may take the float-register trap,
+  whenever the bit happens to be set on entry. No sampled call showed it in round 13;
+  three reviews did. `tools/cr_check.py` lists every native function whose original has
+  such an instruction and says `MISS` where the native has no `g_set_cr_bit` for it
+  (every such function so far was written in rounds 13 and 14; none before).
+- **Argument registers and the result register, exactly.** Set r3-r10 at a call as the
+  original has them, also where the callee does not read one (a `lis` left in r4 or r5
+  while an address was built, a list word in r5): a callee that is still the original
+  may store it. And leave in r3 what the original leaves on every exit, also where no
+  caller reads it: an update-form load or store (`lfsu`, `lwzu`, `stwu`) changes its
+  base register, a division by a constant leaves its sign correction in a register, an
+  inlined list unlink leaves a list word. Reviews found r3 wrong on six exits of four
+  functions in round 14 (`8005A474`, `801720F0`, `80168E60`, `8003F220`), all on paths
+  no recorded run takes.
+- **A dead end.** Where the original branches to itself for ever (after it has reported
+  a fatal error, or on a state it never leaves), the native calls `g_dead_end(pc)` with
+  the loop's address and returns. A loop in native code would hang the host with nothing
+  said: no interrupt is taken in a native function's own code and the run loop's limits
+  are not reached. `g_dead_end` names the place and ends the run. Four functions have
+  one (`8013CA3C`, `8013CC18`, `8013CE88`, `8006CEF4`); no recorded run reaches any.
+- **Bytes of the frame that the original never wrote.** Some originals copy words of
+  their own frame into an object without having written them (`801BF654`, `801C87E8`,
+  `801AC234`): what is copied is what earlier calls left on the stack. The native reads
+  the same addresses at the same moment, and gets the same bytes because every native
+  function builds the original's frame (the stack comparison checks it).
+- **Copies.** Where several originals are the same code but for the functions they call
+  and a few constants (the tree functions `8018C...` in round 14: twelve copies of
+  four), write each native out in full, by hand or generated from one of them. A shared
+  helper that takes the call target as a parameter makes `tools/g_call_check.py` say
+  `variable`. A reviewer compares each copy with its own original, not with the one it
+  was generated from.
 - **An argument on the stack.** A callee may read from its caller's frame (`8002CA7C`
   reads a byte at its r1 + 0x1B, inside the caller's frame): write it at the original's
   address and give the callee r1 as the original has it, as for a temporary.
@@ -375,7 +429,14 @@ For a subagent given a list of functions (`build/batch.txt` in its working copy)
 - Before the commit: `local/venv/bin/python tools/g_call_check.py` on the batch's files.
   A native with a `switch` or `pointer` call is named in the report (its frame and where
   it charges its time are what the review reads first); a `variable` call is rewritten
-  so that the tool can follow it.
+  so that the tool can follow it. And `local/venv/bin/python tools/cr_check.py`: no line
+  may say `MISS`.
+- A function that the batch's other functions call is not compared in its own right
+  while its caller's call is being compared. Where a function's own lines show only a
+  trivial path (an "already built" exit) and its real work runs inside another
+  function of the batch, test it alone: `tools/difftest.py NAME` (`801C08E8` in round
+  13: 78 trivial calls in the batch's test, its one building call compared when alone).
+- No disassembly listing is written to any file, in the working copy or outside it.
 - Every command runs in the foreground. No background jobs, and no waiting loops on
   `pgrep -f` (such a loop matches its own command line and never ends).
 - At the end: one more test of everything, the output kept; one commit on the batch's

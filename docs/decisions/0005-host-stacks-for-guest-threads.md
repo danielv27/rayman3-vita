@@ -95,6 +95,33 @@ Checked: with the three functions listed, the first-level run passes frame 1935;
 2,600 frames the machine is asked 3,254 times inside such calls and 26 interrupts are
 taken there, the same numbers in both runs, which end at the same clock value.
 
+### The float-register trap inside such a call (found the same day)
+
+A call from native code takes its time off its caller's slice, and when it returns it
+puts the clock back to where it began and takes the time it used from the slice. The
+float-register trap does not fit that: its handler runs as the main loop does, with its
+time put on the clock. Taken inside such a call, at the entry of a native function
+whose original uses a float register, the handler's time was dropped when the call
+returned, and in a stand-in the time of its own code before the trap with it, so the
+run with native functions and the run of their stand-ins lost different amounts.
+
+It needs the float registers to be someone else's at that moment, which they are after
+a thread switch: a native function calls something that switches threads (the
+allocator) and then a native function that uses a float. Round 13 brought the first
+such pair (`801C7D74` calling `801C871C`): the two runs were 73 instructions apart from
+start-up on, and 2,000 by frame 8000 with everything listed.
+
+Now the trap does what a thread that leaves does: from the trap on, the time of every
+call that is open is on the clock, and none of them puts it back.
+
+### A dead end
+
+`g_dead_end(pc)`: where the original branches to itself for ever, native code ends the
+run and names the place (docs/NATIVE.md). Recompiled code would spin there with
+interrupts still taken; a loop in native code would stop the host silently, because no
+interrupt is taken in a native function's own code and the run loop's limits are never
+reached.
+
 ## How it was checked (2026-12-20)
 
 - With the 2,032 native functions as they were, nothing of the new code runs: the old

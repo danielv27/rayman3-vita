@@ -17,7 +17,7 @@ Not playable on the Vita yet. What exists:
 - **The reference.** The GameCube executable, recompiled to C at build time from your
   own disc, runs on a Mac and is checked against the Dolphin emulator call by call. It
   boots, shows the title screen and plays the first level.
-- **Native game code.** 2,082 of the game's 8,308 functions are rewritten as plain C
+- **Native game code.** 3,001 of the game's 8,308 functions are rewritten as plain C
   (`docs/PROGRESS.md`), each tested against the original; the game with all of them in
   place runs the same number of instructions as the reference over a recorded run.
 - **The renderer.** Our own, drawing the game's graphics commands with OpenGL; it runs
