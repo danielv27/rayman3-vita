@@ -14,7 +14,7 @@ Every switch the game's OS makes outside an interrupt goes through one function,
 loads another's): OSSleepThread, OSWakeupThread, OSYieldThread, the semaphore and mutex
 functions and VIWaitForRetrace all reach it.
 
-For every `g_call(0x...)` in src/native/*.c this walks the original code's direct calls
+For every `g_call(0x...)` (and `g_call_from`) in src/native/*.c this walks the original code's direct calls
 (bl, and b to another function) and reports one of:
   switch   a chain of direct calls reaches 800C49C0 (the chain is printed);
   pointer  no direct chain does, but some function below calls through a pointer
@@ -131,7 +131,8 @@ def main():
             m = re.match(r"^(?:static\s+)?(?:inline\s+)?\w[\w\s\*]*?\b(\w+)\s*\([^;]*\)\s*\{?\s*$", line)
             if m and not line.startswith((" ", "\t")):
                 function = m.group(1)
-            for argument in re.findall(r"\bg_call\(([^)]*)\)", line):
+            # g_call(TARGET) and g_call_from(TARGET, SITE): the target is the first argument.
+            for argument in re.findall(r"\bg_call(?:_from)?\(([^,)]*)[^)]*\)", line):
                 # An address, or a name that ends in one (CALLEE_800C43FC); otherwise a
                 # helper's parameter, followed to the helper's own calls below.
                 found = re.findall(r"(?:0x|_)([0-9A-Fa-f]{8})u?\b", argument)

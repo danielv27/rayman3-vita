@@ -16,6 +16,7 @@ typedef struct {
     bool log_hardware;        // log each access to a hardware register
     bool log_interrupts;      // log each interrupt delivered to the guest
     bool log_threads;         // log each thread that leaves inside a call from native code, and each change of host stack
+    uint64_t long_calls;      // list the native game functions with a call longer than this many instructions with no interrupt taken
     bool log_disc;            // log each disc read
     bool log_sound;           // log audio RAM transfers and unknown sound-processor mail
 } R3Options;

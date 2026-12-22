@@ -17,6 +17,7 @@ extern const uint32_t r3_fn_addr[R3_FN_COUNT];
 
 enum { FN_TRACE = 1, FN_NATIVE = 2, FN_DUMP = 4, FN_HOOK = 8, FN_CAPTURE = 16, FN_REPLAY = 32, FN_DIFF = 64, FN_COUNT = 128 };
 unsigned char r3_fn_flags[R3_FN_COUNT];
+unsigned char r3_fn_all;
 static GuestNative natives[R3_FN_COUNT];
 static GuestNative hooks[R3_FN_COUNT];
 // A native game function (src/native), as against a native platform function: one piece
@@ -48,8 +49,18 @@ static uint32_t owner, owner_sp, owner_pc;
 static unsigned away_depth, away_native_depth;
 static unsigned detached;      // how often an owner has left: a call open across that has lost its caller's slice
 static uint32_t thread_wanted;  // a thread whose open calls are on another host stack is about to be loaded
+// Interrupts inside a native function (below, at call_guest_inside): the clock at which
+// the machine was last asked what is due, and whether the slice was ended for it to be
+// asked again.
+static uint64_t last_advance;
+static bool step_due;
+static uint64_t steps_inside, interrupts_inside;  // for --log-threads
 static uint32_t switch_passed;  // the switch point (a function's address) the game is let through once
 static uint32_t bypass_addr;  // g_call_original: skip the replacement once at this address
+// --long-calls: per native game function, the longest call during which no interrupt
+// could be taken (its thread never left), and how many calls were longer than the limit.
+static uint64_t *span_longest;
+static unsigned *span_over;
 static bool diffing;        // a function is being compared with its native version (--difftest)
 static bool diff_hardware;  // ... and has reached hardware registers
 static unsigned dump_hits_left;
@@ -74,6 +85,10 @@ static unsigned capture_left, capture_every, capture_from, capture_calls, captur
 // time, so runs are repeatable. While every thread sleeps, the clock jumps to the next
 // event (see run_until).
 #define INSTRUCTIONS_PER_TICK 12
+// Inside a call made by a native game function the machine is asked what is due each
+// time the clock passes a multiple of this many instructions (about a quarter of a
+// millisecond of the game's time; a frame is 8,100,000).
+#define STEP_CLOCK 131072u
 // Return address that marks the end of a g_call. Not a valid code address.
 #define CALL_SENTINEL 0xFFFFFFF0u
 // The game's OS (GRHE41 1.00): its pointer to the running thread, 0 while it waits in its
@@ -82,6 +97,12 @@ static unsigned capture_left, capture_every, capture_from, capture_calls, captur
 #define OS_CURRENT_THREAD 0x800000E4u
 #define OS_SET_CURRENT_CONTEXT 0x800C092Cu
 #define OS_LOAD_CONTEXT 0x800C0A14u
+// The handler of the float-register trap and the two routines it calls. Native code takes
+// that trap at another moment than its original (need_float_registers), so nothing else
+// may hang on when it runs: the machine is never asked what is due at their entries.
+#define OS_SWITCH_FPU_CONTEXT 0x800C0E7Cu
+#define OS_SAVE_FPU_CONTEXT 0x800C07FCu
+#define OS_LOAD_FPU_CONTEXT 0x800C06D8u
 
 // --- Logging ---------------------------------------------------------------------
 
@@ -240,6 +261,18 @@ int r3_fn_enter(CPUState *ctx, unsigned index) {
         ctx->pc = addr;
         return 1;
     }
+    // Inside a native game function's call: at the entry of a function, once the clock
+    // has passed the next round value, the slice ends for the machine to move and
+    // interrupts to be taken (call_guest_inside). Not where a stand-in enters its own
+    // original: the run with native functions has no such entry.
+    if (r3_fn_all && bypass_addr != addr && r3_instructions() >= (last_advance / STEP_CLOCK + 1) * STEP_CLOCK &&
+        addr != OS_SWITCH_FPU_CONTEXT && addr != OS_SAVE_FPU_CONTEXT && addr != OS_LOAD_FPU_CONTEXT) {
+        step_due = true;
+        ctx->pc = addr;
+        return 1;
+    }
+    if (!flags)
+        return 0;
     if (flags & FN_COUNT) {
         if (!call_counts[index].calls++)
             call_counts[index].first = r3_frames();
@@ -292,11 +325,18 @@ int r3_fn_enter(CPUState *ctx, unsigned index) {
         game_native_depth += game_native[index];
         if (game_native[index] && uses_float_registers(index))
             need_float_registers();
-        unsigned outer = native_running;
+        unsigned outer = native_running, left = detached;
         uint32_t outer_sp = native_sp, outer_cursor = native_cursor;
+        uint64_t entered = span_longest ? r3_instructions() : 0;
         native_running = game_native[index] ? index : R3_FN_COUNT, native_sp = cpu.gpr[1], native_cursor = addr;
         natives[index]();
         native_running = outer, native_sp = outer_sp, native_cursor = outer_cursor;
+        if (span_longest && game_native[index] && left == detached) {
+            uint64_t span = r3_instructions() - entered;
+            if (span > span_longest[index])
+                span_longest[index] = span;
+            span_over[index] += span > options.long_calls;
+        }
         game_native_depth -= game_native[index];
         ctx->pc = ctx->lr & ~3u;
         return 1;
@@ -877,16 +917,16 @@ static void handle_exception(void) {
 }
 
 // Interrupts arrive between slices, when the guest has them enabled: first an external
-// interrupt (machine.c), then the decrementer. Not inside g_call (a native function is one
-// piece of the game's time, whatever it calls), except while the calling thread is away
+// interrupt (machine.c), then the decrementer. Inside a call made by native code only
+// where call_guest_inside asks for it (inside_call), or while the calling thread is away
 // ("Host stacks" above).
-static void deliver_interrupts(void) {
+static void deliver_interrupts(bool inside_call) {
     if (decrementer_armed && instructions >= decrementer_deadline) {
         decrementer_armed = false;
         decrementer_pending = true;
         spr_storage[22] = 0xFFFFFFFFu;
     }
-    if (held() || !(cpu.msr & MSR_EE))
+    if ((held() && !inside_call) || !(cpu.msr & MSR_EE))
         return;
     unsigned number;
     if (r3_interrupt_pending())
@@ -933,6 +973,7 @@ static void fingerprint(Fingerprint *f) {
 static void run_until(uint32_t stop_pc, bool until_back) {
     Fingerprint before, after;
     unsigned same = 0;
+    unsigned char all_before = r3_fn_all;  // the caller may be in the middle of a slice of its own
     memset(&before, 0, sizeof before);
     while (cpu.pc != stop_pc && !stop_reason && !(until_back && away_depth != call_depth)) {
         if (thread_wanted) {
@@ -947,10 +988,13 @@ static void run_until(uint32_t stop_pc, bool until_back) {
         }
         // During a replay the machine around the CPU stands still: no timed events.
         uint64_t next_event = replaying ? UINT64_MAX : r3_machine_advance(instructions);
+        if (!replaying)
+            last_advance = instructions;
+        r3_fn_all = 0;
         if (decrementer_armed && decrementer_deadline < next_event)
             next_event = decrementer_deadline;
         if (!diffing)  // nothing interrupts a function while it is compared
-            deliver_interrupts();
+            deliver_interrupts(false);
         if (stop_reason)
             break;
 
@@ -985,18 +1029,32 @@ static void run_until(uint32_t stop_pc, bool until_back) {
         if (options.max_instructions && instructions >= options.max_instructions)
             r3_stop("instruction limit reached");
     }
+    r3_fn_all = all_before;
 }
 
-// Runs a guest function from native code and returns when it returns. No interrupt is
-// delivered while it runs. If it makes its thread sleep, or the OS switches to another
-// thread in it, the game goes on meanwhile and the call returns when the thread is back
-// and the callee has finished ("Host stacks" above).
+// Runs a guest function from native code and returns when it returns. If it makes its
+// thread sleep, or the OS switches to another thread in it, the game goes on meanwhile
+// and the call returns when the thread is back and the callee has finished ("Host
+// stacks" above).
 // A call made by a native game function, or the recompiled original standing in for one
 // (--atomic-natives): the callee runs inside the caller's slice, and its time comes off
-// that slice as g_charge takes a native function's own. Nothing of the machine around
-// the CPU moves meanwhile. So a native function and its stand-in leave the clock, and
-// the moment of the next event, exactly alike, and a run with native functions can be
-// compared with a run of the stand-ins to the last byte (tools/native_run_diff.py).
+// that slice as g_charge takes a native function's own. A short call ends before the
+// machine around the CPU has to move. So a native function and its stand-in leave the
+// clock, and the moment of the next event, exactly alike, and a run with native
+// functions can be compared with a run of the stand-ins to the last byte
+// (tools/native_run_diff.py).
+//
+// A long call must let the machine move: code under it may wait for an interrupt, and
+// a function high in the call tree would hold every interrupt back for a frame. So the
+// machine is asked what is due, and interrupts are delivered, each time the clock has
+// passed a multiple of STEP_CLOCK: at the next function entry, or at the end of a slice
+// aimed at that value (see the loop). Both are places the run with native functions and
+// the run of their stand-ins reach in the same state at the same moment on the clock,
+// which is all the comparison needs. The one thing that is not the same in the two is
+// kept out of it: the stand-in's own code, where the native function takes no time
+// (no entry counts where a stand-in enters its own original, and it is not asked while
+// it runs its own code), and the float-register trap, which native code takes at
+// another moment (OS_SWITCH_FPU_CONTEXT).
 //
 // Unless the calling thread leaves inside the call (it sleeps, or the OS switches to
 // another): then the machine has to move, for something to wake it. From the function
@@ -1009,6 +1067,13 @@ static void call_guest_inside(uint32_t addr, bool original) {
     int64_t slice = slice_length, downcount = cpu.downcount;
     uint64_t clock = instructions, used = 0;
     unsigned left = detached;
+    unsigned char all_before = r3_fn_all;
+    // A stand-in's own code: the original of the function it stands for.
+    uint32_t own_code = 0, own_code_end = 0;
+    if (original && fn_index(addr) >= 0) {
+        own_code = addr;
+        own_code_end = fn_index(addr) + 1 < R3_FN_COUNT ? r3_fn_addr[fn_index(addr) + 1] : addr + 4;
+    }
     instructions += (uint64_t)(slice_length - cpu.downcount);  // the clock as the callee sees it
     cpu.lr = CALL_SENTINEL;
     cpu.pc = addr;
@@ -1020,7 +1085,34 @@ static void call_guest_inside(uint32_t addr, bool original) {
             run_until(0xFFFFFFFFu, true);
             continue;
         }
-        slice_length = cpu.downcount = SLICE;
+        // The machine is asked what is due when the clock has passed the next round value:
+        // at the entry of a function (step_due, r3_fn_enter), or where a slice aimed at
+        // that value ran out, which a loop that calls nothing needs (the game waits for
+        // sound data to reach audio memory in three instructions that only an interrupt
+        // ends). A stand-in is not asked in its own code: the native function it stands
+        // for takes no time there.
+        uint64_t due = (last_advance / STEP_CLOCK + 1) * STEP_CLOCK;
+        if (!replay_in && (step_due || (instructions >= due + DOLRECOMP_C_LOOP_CYCLE_BUDGET &&
+                                         !(cpu.pc >= own_code && cpu.pc < own_code_end)))) {
+            // From here on the call's time is on the clock, as when the thread leaves.
+            step_due = false;
+            cpu.downcount = slice_length = 0;
+            detached++;
+            last_advance = instructions;
+            r3_machine_advance(instructions);
+            uint32_t pc = cpu.pc;
+            deliver_interrupts(true);
+            steps_inside++, interrupts_inside += cpu.pc != pc;
+            if (stop_reason)
+                break;
+            due = (last_advance / STEP_CLOCK + 1) * STEP_CLOCK;
+        }
+        r3_fn_all = !replay_in;
+        // A slice aimed at a value of the clock ends at the same instruction wherever it
+        // began: the generated code stops at the first check after the clock has passed
+        // it by its loop budget. So the run with native functions and the run of their
+        // stand-ins, whose slices begin at different places, stop at the same one.
+        slice_length = cpu.downcount = replay_in ? SLICE : (int64_t)due - (int64_t)instructions;
         cpu.timebase = timebase_now();
         if (!dolrecomp_call(&cpu, cpu.pc)) {
             fail("jump to %08X, which is not recompiled code", cpu.pc);
@@ -1030,10 +1122,18 @@ static void call_guest_inside(uint32_t addr, bool original) {
         instructions += ran, used += ran;
         if (cpu.exception)
             handle_exception();
-        if (used > 2000000000ull)
+        if (used > 2000000000ull) {
+            // Most likely it waits, with interrupts on, for something only an interrupt
+            // handler does: none is taken in here (docs/NATIVE.md, "Known limits").
+            r3_log("native function %08X: its call of %08X has run 2,000,000,000 instructions without returning "
+                   "(now at %08X, called from %08X, interrupts %s)",
+                   native_running < R3_FN_COUNT ? r3_fn_addr[native_running] : 0, addr, cpu.pc, cpu.lr,
+                   cpu.msr & MSR_EE ? "on" : "off");
             r3_stop("a function called from native code does not return");
+        }
     }
     leave_call();
+    r3_fn_all = all_before, step_due = false;
     bypass_addr = 0;
     cpu.lr = saved_lr;
     if (left == detached)
@@ -1725,6 +1825,8 @@ bool r3_init(const R3Options *opts) {
         return false;
     ram = cpu.ram, ram_size = cpu.ram_size;
     first_host.stack = hoststack_first();
+    if (options.long_calls)
+        span_longest = calloc(R3_FN_COUNT, sizeof *span_longest), span_over = calloc(R3_FN_COUNT, sizeof *span_over);
     if (fn_index(OS_SET_CURRENT_CONTEXT) < 0 || fn_index(OS_LOAD_CONTEXT) < 0) {
         fprintf(stderr, "the OS's context functions are not where this program expects them\n");
         return false;
@@ -1777,6 +1879,15 @@ int r3_run(void) {
     r3_log("start at %08X", cpu.pc);
     run_until(0xFFFFFFFFu, false);
     r3_log("stopped: %s (pc=%08X lr=%08X)", stop_reason ? stop_reason : "?", cpu.pc, cpu.lr);
+    if (options.log_threads)
+        r3_log("inside calls made by native functions the machine was asked what is due %llu times, and %llu interrupts were taken",
+               (unsigned long long)steps_inside, (unsigned long long)interrupts_inside);
+    for (int i = 0; span_longest && i < R3_FN_COUNT; i++)
+        if (span_over[i]) {
+            const char *name = g_name(r3_fn_addr[i]);
+            printf("long %08X %s: %u calls over %llu instructions with no interrupt taken, the longest %llu\n", r3_fn_addr[i],
+                   name ? name : "", span_over[i], (unsigned long long)options.long_calls, (unsigned long long)span_longest[i]);
+        }
     r3_log("%u frames, %llu bytes read from the disc, %llu sound frames", r3_frames(),
            (unsigned long long)r3_disc_bytes_read(), (unsigned long long)r3_audio_hw_command_lists());
     if (hardware_accesses && !options.log_hardware)

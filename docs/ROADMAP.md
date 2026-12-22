@@ -23,11 +23,16 @@ The Vita runs native code only (decision 0002): recompiled code is too slow ther
   another, and comes back to where it was (`src/runtime/guest.c`, "Host stacks"). The
   Vita needs its own version of this at M3: it has no recompiled code, so there a game
   thread is a thread of the Vita's own.
-- **Interrupts inside a native function.** Still none is taken while a native function's
-  thread runs, however long its callees run; only while the thread sleeps. For the
-  frame loop and the functions right under it to be native, interrupts have to be taken
-  at the calls a native function makes, at the same calls in the run of stand-ins it is
-  compared with. The host stacks make that safe; it is not built yet.
+- **Interrupts inside a native function.** Done, 2026-12-22: while a function called by
+  a native function runs, the machine is asked what is due and interrupts are delivered
+  each time the clock has passed a multiple of 131,072 instructions, at the next
+  function entry or loop check. Those are places the run with native functions and the
+  run of stand-ins reach in the same state at the same moment, so the comparison stays
+  exact (`src/runtime/guest.c`, `call_guest_inside`). It was needed sooner than
+  planned: code that waits for an interrupt without sleeping stood still under a native
+  function (three functions brought back in round 12). What remains: a native function
+  takes no interrupt in its own code, so a function with a waiting loop of its own has
+  to stay recompiled, or get its wait from the platform layer.
 - **A test for functions that always wait.** The differential test compares a call only
   if its thread never leaves during it. A function that waits in every call (for the
   retrace, for the disc) needs the part before the wait compared.

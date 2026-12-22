@@ -48,6 +48,8 @@ static void usage(const char *program) {
             "  --log-interrupts    log every interrupt delivered to the game\n"
             "  --log-threads       log every thread that sleeps or is switched away from inside a call made\n"
             "                      by native code, and every change of host stack (src/runtime/guest.c)\n"
+            "  --long-calls N      at the end, list the native functions with a call that ran more than N\n"
+            "                      instructions with no interrupt taken (use with --atomic-natives too)\n"
             "  --window            show the game in a window; keyboard: arrows move, Return START,\n"
             "                      Space A, X B, C X, V Y, Z Z, Q/E L/R, IJKL camera; or a controller\n"
             "  --record FILE       with --window: write what is pressed as an input script\n"
@@ -135,6 +137,8 @@ int main(int argc, char **argv) {
             options.log_interrupts = true;
         else if (!strcmp(arg, "--log-threads"))
             options.log_threads = true;
+        else if (!strcmp(arg, "--long-calls") && value)
+            options.long_calls = strtoull(value, NULL, 10), i++;
         else if (!strcmp(arg, "--strings") && value)
             r3_set_trace_frame((unsigned)strtoul(value, NULL, 10), true), i++;
         else if (!strcmp(arg, "--window"))

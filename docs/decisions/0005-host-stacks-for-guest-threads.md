@@ -63,15 +63,37 @@ kept every native function with such a callee out: 51 written ones in round 10, 
 
 ## What it does not do
 
-- **Interrupts are still not taken while a native function's thread runs.** A function
-  high in the call tree holds them back from one wait to the next. Taking them at the
-  calls a native function makes, at the same calls in the reference run, is the next
-  piece; the host stacks make it safe.
+- **No interrupt is taken in a native function's own code** (see "Added 2026-12-22"
+  below for what it calls). A function with a waiting loop of its own cannot be native.
 - **A function that waits in every call cannot pass the differential test yet**, and so
   is not listed (rule 4). The test needs to compare the part before the wait.
 - **A thread that ends, or is started again, with calls from native code open** leaves
   those calls unfinished, as it leaves the original's. Their host stack is not used
   again (1 MB of address space each; it has not happened in a recorded run).
+
+## Added 2026-12-22: interrupts inside the calls
+
+Point 1 changed two days later. A native function is still one piece of time in its own
+code, but no longer through everything it calls: the game has loops that wait, with
+interrupts on, for an interrupt handler to clear a flag (after a transfer to audio
+memory, for one), and under a native function they never ended. Three of the functions
+brought back in round 12 stopped a recorded run that way.
+
+So inside a call made by a native function the machine is asked what is due, and
+interrupts are delivered, each time the clock has passed a multiple of 131,072
+instructions: at the next function entry (the recompiled code reports every entry while
+such a call runs), or at the end of a slice of running that was aimed at that clock
+value, which a loop that calls nothing needs. Both kinds of place are reached in the
+same state, at the same clock value, by the run with native functions and by the run of
+their originals: a slice aimed at a clock value ends at the same instruction wherever
+it began. Two things differ between the two runs and are kept out: a stand-in's own
+code (the native function takes no time there, so nothing is asked while it runs, and
+its own entry does not count), and the float-register trap, which native code takes at
+another moment than its original.
+
+Checked: with the three functions listed, the first-level run passes frame 1935; in
+2,600 frames the machine is asked 3,254 times inside such calls and 26 interrupts are
+taken there, the same numbers in both runs, which end at the same clock value.
 
 ## How it was checked (2026-12-20)
 
