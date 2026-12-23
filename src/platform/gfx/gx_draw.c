@@ -224,6 +224,7 @@ static void keep_top_alpha_bit(const float quad[4]) {
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, corners);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    gx_texture_forget_bound();  // unit 0 holds the other picture buffer now
 }
 
 // True for the quad described above: flat, a rectangle with its sides along the picture's,
@@ -436,6 +437,10 @@ void gx_draw_copy(uint32_t control) {
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
             gfx_window_swap();
             glBindFramebuffer(GL_FRAMEBUFFER, framebuffer[target]);
+            // The picture buffer is bound as a texture now. The texture cache must not go on
+            // believing that the game's last texture is: the next draw would sample the
+            // buffer it draws into, and every frame after the first shown came out black.
+            gx_texture_forget_bound();
         }
     } else {
         static bool told;

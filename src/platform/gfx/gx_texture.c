@@ -170,6 +170,10 @@ typedef struct {
 
 static GLuint bound[8];  // the texture bound to each unit
 
+// For code that binds a texture of its own (the picture buffers, when a frame is shown or
+// the bitwise pass is drawn): the next draw binds its textures again.
+void gx_texture_forget_bound(void) { memset(bound, 0, sizeof bound); }
+
 static Cached *cache;
 static unsigned cache_count, cache_room;
 

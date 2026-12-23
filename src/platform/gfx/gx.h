@@ -60,6 +60,7 @@ void gx_vertex_process(const uint8_t *data, unsigned format, unsigned count, GxV
 // (0 if there is none or its memory is out of range).
 unsigned gx_texture_bind(unsigned unit);
 void gx_texture_invalidate_all(void);
+void gx_texture_forget_bound(void);  // after binding a texture outside gx_texture_bind
 void gx_texture_load_palette(void);  // on a palette-load command (BP 0x65)
 
 // gx_shader.c: the program for the current combiner setup; makes it current and sets its uniforms.
