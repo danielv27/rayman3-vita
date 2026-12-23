@@ -135,3 +135,8 @@ add_test(NAME oracle_pictures
     COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/oracle_pictures.py $<TARGET_FILE:rayman3>
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(oracle_pictures PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 RUN_SERIAL TRUE)
+# The same picture in a window as without one. Opens a game window: only with R3_WINDOW_TESTS=1.
+add_test(NAME window_picture
+    COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/window_picture.py $<TARGET_FILE:rayman3>
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(window_picture PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE)
