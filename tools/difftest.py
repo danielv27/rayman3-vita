@@ -276,6 +276,8 @@ def main():
     parser.add_argument("--build", default=str(ROOT / "build" / "rayman3"))
     parser.add_argument("--write-progress", action="store_true")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2), help="functions tested at once")
+    parser.add_argument("--once", action="store_true",
+                        help="one pass only: functions a pass could not judge are not tested again without the others")
     args = parser.parse_args()
 
     selected = [n for n in natives() if not args.names or n[1] in args.names]
@@ -311,7 +313,7 @@ def main():
                     ok.pop(name, None), bad.pop(name, None)
                 ok.update(ok2), bad.update(bad2)
 
-        tried = len(selected)
+        tried = 0 if args.once else len(selected)
         while True:
             unseen = unjudged()
             if not unseen or len(unseen) >= tried:
@@ -319,7 +321,7 @@ def main():
             tried = len(unseen)
             test_again(unseen)
         unseen = unjudged()
-        if 1 < len(unseen) <= 32 and len(unseen) < len(selected):
+        if not args.once and 1 < len(unseen) <= 32 and len(unseen) < len(selected):
             for n in unseen:
                 test_again([n])
         passed, problems, silent, broken = {}, {}, {}, []

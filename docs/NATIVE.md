@@ -587,6 +587,14 @@ What a native function is not held to, as of 2026-12-15 (each was raised by a re
   differential test does not compare a call in which the trap is taken (the handler
   saves registers as they stand, and those differ by design): it counts it with the
   calls that reach hardware.
+- **What a function draws is compared; other hardware is not.** Every drawing command
+  goes to one address, the graphics FIFO (`0xCC008000`), and what a function writes
+  there is output like its memory writes: the test keeps the original's writes and the
+  native version's as two lists and they must be the same values, of the same sizes, in
+  the same order (since 2026-12-23; the result line says in how many calls). Native code
+  writes there with `g_write8/16/32(0xCC008000, ...)`, as the original's `stb/sth/stw`
+  do. A call that reads a hardware register, or writes any other one, still cannot be
+  compared and is counted with "reached hardware".
 - **Addresses outside RAM** (a null pointer followed, mostly): native code gets what
   recompiled code gets, a logged access answered with 0, and goes on
   (`src/runtime/guest.c`). The differential test cannot compare such a call (it runs

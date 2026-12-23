@@ -63,6 +63,21 @@ static uint64_t *span_longest;
 static unsigned *span_over;
 static bool diffing;        // a function is being compared with its native version (--difftest)
 static bool diff_hardware;  // ... and has reached hardware registers
+// What a function under test writes to the graphics FIFO (0xCC008000, the pipe every
+// drawing command goes through) is output like its memory writes: the original's
+// writes and the native version's are kept as two lists and compared. The original's
+// reach the renderer; the native version's, made from the same state a moment later,
+// are only kept. Any other hardware access still makes the call not comparable.
+#define GX_FIFO 0xCC008000u
+#define GX_FIFO_END 0xCC008020u
+typedef struct {
+    uint64_t value;
+    uint8_t size;
+} FifoWrite;
+static FifoWrite *diff_fifo[2];
+static unsigned diff_fifo_count[2], diff_fifo_room[2];
+static bool diffing_fifo;      // a comparison is running: FIFO writes are being kept
+static bool diff_native_runs;  // its second half: the native version runs
 static unsigned dump_hits_left;
 static const char *dump_path;
 // Frame at which --replay takes over: by default 600, after the SDK and the game have set
@@ -623,7 +638,18 @@ static void hardware_write(CPUState *state, u32 ea, u64 value, u8 size) {
             p[i] = (uint8_t)(value >> (8 * (size - 1u - i)));
         return;
     }
-    diff_hardware = true;
+    if (diffing_fifo && ea >= GX_FIFO && ea < GX_FIFO_END) {
+        unsigned which = diff_native_runs;
+        if (diff_fifo_count[which] == diff_fifo_room[which]) {
+            diff_fifo_room[which] = diff_fifo_room[which] ? diff_fifo_room[which] * 2 : 4096;
+            diff_fifo[which] = realloc(diff_fifo[which], diff_fifo_room[which] * sizeof **diff_fifo);
+        }
+        diff_fifo[which][diff_fifo_count[which]++] = (FifoWrite){value, size};
+        if (which)
+            return;  // the original's writes have gone to the renderer already
+    } else {
+        diff_hardware = true;
+    }
     if (!r3_hw_write(ea, size, value))
         log_hardware("write", ea, size, value);
 }
@@ -1376,7 +1402,7 @@ typedef struct {
     uint32_t addr;
     char kind;  // 'V' void, 'I' result in r3, 'F' result in f1
     bool calls_others;  // the original has a call in it (it then has a frame that matters)
-    unsigned calls, compared, worked, with_hardware, with_switch, most_written, problems, kinds;
+    unsigned calls, compared, worked, with_hardware, with_switch, with_fifo, most_written, problems, kinds;
     uint32_t seen[32][2];
     uint8_t seen_count[32];
     uint64_t length[PATH_LENGTHS], low, high;
@@ -1432,7 +1458,7 @@ void r3_difftest_stack(void) { diff_stack = true; }
 // The first calls, then calls whose second and third arguments are a combination seen
 // less than twice (so rare kinds of call are in), then every Kth.
 // For the case that the thread leaves inside a call being compared (thread_switch_point).
-static bool *diff_left, diff_native_runs;
+static bool *diff_left;
 static uint64_t diff_limit;
 static jmp_buf diff_escape;
 
@@ -1497,6 +1523,7 @@ static int diff_call(CPUState *ctx, unsigned index) {
     bool left = false;
     diffing = true, diff_hardware = false, undo_count = 0;
     diff_left = &left, diff_limit = limit, diff_native_runs = false;
+    diffing_fifo = true, diff_fifo_count[0] = diff_fifo_count[1] = 0;
     written = diff_flags_a;
     cpu.ram_size = 0;
     cpu.lr = CALL_SENTINEL, cpu.pc = t->addr;
@@ -1509,6 +1536,7 @@ static int diff_call(CPUState *ctx, unsigned index) {
         if (cpu.pc != CALL_SENTINEL && !stop_reason)
             diff_problem(t, "the original did not return");
         t->with_switch++;
+        diffing_fifo = false;
         cpu.lr = caller;
         if (g_ptr(sp + 4, 4) && g_read32(sp + 4) == CALL_SENTINEL)
             g_write32(sp + 4, caller);
@@ -1553,7 +1581,7 @@ static int diff_call(CPUState *ctx, unsigned index) {
         t->with_hardware += diff_hardware;
         for (unsigned i = 0; i < count_a; i++)
             memset(diff_flags_a + undo[i].offset, 0, undo[i].size);
-        written = NULL, diffing = false, undo_count = 0;
+        written = NULL, diffing = false, diffing_fifo = false, undo_count = 0;
         ctx->pc = caller & ~3u;
         return 1;
     }
@@ -1641,7 +1669,22 @@ static int diff_call(CPUState *ctx, unsigned index) {
         diff_problem(t, "%u written bytes differ in value, first at %08X: native left %02X, original %02X", wrong,
                      0x80000000u + first_wrong, ram[first_wrong], diff_value_a[first_wrong]);
 #undef DIFF_SKIPPED
-    t->worked += wrote_a > 0 || t->kind != 'V';
+    // The graphics FIFO: the same values, of the same sizes, in the same order.
+    unsigned fifo_a = diff_fifo_count[0], fifo_b = diff_fifo_count[1], fifo_same = 0;
+    while (fifo_same < fifo_a && fifo_same < fifo_b && diff_fifo[0][fifo_same].size == diff_fifo[1][fifo_same].size &&
+           diff_fifo[0][fifo_same].value == diff_fifo[1][fifo_same].value)
+        fifo_same++;
+    if (!native_left && (fifo_same < fifo_a || fifo_same < fifo_b)) {
+        if (fifo_same < fifo_a && fifo_same < fifo_b)
+            diff_problem(t, "write %u to the graphics FIFO is %0*llX (%u bytes), original %0*llX (%u bytes); the original makes %u writes, native %u",
+                         fifo_same + 1, 2 * diff_fifo[1][fifo_same].size, (unsigned long long)diff_fifo[1][fifo_same].value,
+                         diff_fifo[1][fifo_same].size, 2 * diff_fifo[0][fifo_same].size,
+                         (unsigned long long)diff_fifo[0][fifo_same].value, diff_fifo[0][fifo_same].size, fifo_a, fifo_b);
+        else
+            diff_problem(t, "the original makes %u writes to the graphics FIFO, native %u (the first %u agree)", fifo_a, fifo_b, fifo_same);
+    }
+    t->with_fifo += fifo_a > 0;
+    t->worked += wrote_a > 0 || fifo_a > 0 || t->kind != 'V';
     if (wrote_a > t->most_written)
         t->most_written = wrote_a;
     t->low = took_a < t->low ? took_a : t->low, t->high = took_a > t->high ? took_a : t->high;
@@ -1663,7 +1706,7 @@ static int diff_call(CPUState *ctx, unsigned index) {
     cpu = after_a;
     instructions = clock + took_a;
     cpu.downcount = slice_length = 0;
-    written = NULL, diffing = false, undo_count = 0;
+    written = NULL, diffing = false, diffing_fifo = false, undo_count = 0;
     ctx->pc = caller & ~3u;
     return 1;
 }
@@ -1700,6 +1743,8 @@ int r3_difftest_report(void) {
         for (unsigned i = 0; i < t->lengths; i++)
             printf("%s %llu (%u)", i ? "," : "", (unsigned long long)t->length[i], t->length_calls[i]);
         printf("%s", t->lengths == PATH_LENGTHS ? ", ..." : "");
+        if (t->with_fifo)
+            printf("; in %u calls what it wrote to the graphics FIFO was compared too", t->with_fifo);
         if (t->with_hardware)
             printf("; %u more calls reached hardware or an exception handler and were not compared", t->with_hardware);
         if (t->with_switch)
